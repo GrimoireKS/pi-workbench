@@ -1,0 +1,8 @@
+# A flat production tree makes native dependency collection predictable for electron-builder.
+nodeLinker: hoisted
+allowBuilds:
+  electron: true
+  '@swc/core': true
+  better-sqlite3: true
+  node-pty: true
+  electron-winstaller: false # Windows-only; not needed by the macOS build.
