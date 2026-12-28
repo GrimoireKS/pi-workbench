@@ -15,6 +15,11 @@ export function isSessionPath(root: string, path: string): boolean {
   return !directory.includes(sep) && isProjectDirectory(directory) && isSessionFilename(basename(child))
 }
 
+export function isIndexChange(root: string, path: string): boolean {
+  const child = relative(root, path)
+  return child === '' || (!child.includes(sep) && isProjectDirectory(child)) || isSessionPath(root, path)
+}
+
 export function makeKey(kind: 'session' | 'project' | 'run', canonicalPath: string): string {
   return `${kind}:${createHash('sha256').update(canonicalPath).digest('hex')}`
 }

@@ -409,3 +409,18 @@ test('macOS waits out a zombie group but never treats a permission denial as pro
   await assert.rejects(stopGroup({ pid: 3456 }, () => true), { code: 'EPERM' })
   assert(!calls.includes('SIGKILL'))
 })
+
+test('session watcher recognizes Windows and POSIX project paths without accepting unrelated files', () => {
+  const { win32, posix } = require('node:path')
+  for (const path of [win32, posix]) {
+    const { isIndexChange } = load('sessions/paths', { 'node:path': path })
+    const root = path.resolve(path === win32 ? 'D:/sessions' : '/sessions')
+    const project = path.join(root, '--project--')
+    assert(isIndexChange(root, root))
+    assert(isIndexChange(root, project))
+    assert(isIndexChange(root, path.join(project, 'session.jsonl')))
+    assert(!isIndexChange(root, path.join(project, 'temporary.txt')))
+    assert(!isIndexChange(root, path.join(root, 'other', 'session.jsonl')))
+    assert(!isIndexChange(root, path.join(root, '..', '--other--', 'session.jsonl')))
+  }
+})

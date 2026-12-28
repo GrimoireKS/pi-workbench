@@ -11,7 +11,7 @@ import {
   type ResolvedProject, type ResolvedSession, type WorkerRequest, type WorkerResponse,
 } from './messages'
 import { parseSession, type IndexedMessage } from './parser'
-import { isProjectDirectory, isSessionFilename, makeKey } from './paths'
+import { isIndexChange, isProjectDirectory, isSessionFilename, makeKey } from './paths'
 import { openIndex, toSessionMeta, type SessionRow } from './schema'
 import { createSessionList } from './list'
 
@@ -295,8 +295,7 @@ const watcher = watch(sessionsRoot, {
   ignoreInitial: true, followSymlinks: false, depth: 1,
 })
 watcher.on('all', (_event, path) => {
-  if (path === sessionsRoot || isProjectDirectory(path.slice(path.lastIndexOf('/') + 1)) ||
-      (isProjectDirectory(dirname(path).slice(dirname(path).lastIndexOf('/') + 1)) && isSessionFilename(path))) schedule()
+  if (isIndexChange(sessionsRoot, path)) schedule()
 }).on('ready', schedule).on('error', () => { /* Periodic reconciliation remains available. */ })
 const timer = setInterval(reconcile, 30_000)
 

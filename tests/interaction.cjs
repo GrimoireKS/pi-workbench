@@ -137,6 +137,7 @@ async function checkSidebar(run, poll, tmp) {
   // Exercise a second real index scan after the initial cache has been populated.
   const changed = require('node:path').join(tmp, 'agent', 'sessions', '--Zeta--', '102.jsonl')
   const updated = new Date(Date.UTC(2026, 1, 2))
+  require('node:fs').appendFileSync(changed, JSON.stringify({ type: 'session_info', name: 'Zeta-102' }) + '\n')
   require('node:fs').utimesSync(changed, updated, updated)
   await poll(() => run(`document.querySelector('.project-row time')?.dateTime === '${updated.toISOString()}'`), 'live folder time')
   console.log('PASS live index rescan after updating a session')
