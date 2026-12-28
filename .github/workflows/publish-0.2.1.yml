@@ -1,0 +1,52 @@
+name: Publish v0.2.1
+on:
+  push:
+    branches: ['release/build-v0.2.1']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+            dist: dist:mac
+          - os: windows-latest
+            arch: x64
+            dist: dist:win
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: d116f6a9ab23f0a53eec9317321507fcf7828e17
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+
+      - name: Install pnpm
+        run: npm install --global pnpm@11.7.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Rebuild better-sqlite3 for Electron
+        run: pnpm exec electron-rebuild -f -o better-sqlite3
+      - name: Make the node-pty helper executable
+        if: runner.os == 'macOS'
+        run: chmod +x node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
+      - name: Package ZIP
+        run: pnpm run ${{ matrix.dist }}
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.2.1
+          target_commitish: d116f6a9ab23f0a53eec9317321507fcf7828e17
+          files: dist/*.zip
+          fail_on_unmatched_files: true
