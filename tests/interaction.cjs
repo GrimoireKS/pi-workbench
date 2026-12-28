@@ -221,7 +221,12 @@ async function checkPreview(run, poll, clickFile) {
   await click('自动换行')
   await poll(async () => !await wrap(), 'unwrapped source')
   await click('复制全文')
-  await poll(async () => await run('navigator.clipboard.readText()') === source, 'copy original text')
+  // Windows clipboard text uses CRLF even when the original document uses LF.
+  // All other characters, including trailing whitespace, must be identical.
+  await poll(async () => {
+    const text = await run('navigator.clipboard.readText()')
+    return (process.platform === 'win32' ? text.replaceAll('\r\n', '\n') : text) === source
+  }, 'copy original text')
   await click('自动换行')
   await poll(wrap, 'wrap again')
   await clickFile('sample.md')
