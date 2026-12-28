@@ -1,0 +1,47 @@
+name: Windows v0.2.2
+on:
+  push:
+    branches: ['release/windows-v0.2.2']
+permissions: {}
+jobs:
+  stop-stalled-test:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Stop earlier stalled Windows test for this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api repos/GrimoireKS/pi-workbench/actions/runs/52245108938 --jq '.status')" = in_progress ]; then
+            gh api -X POST repos/GrimoireKS/pi-workbench/actions/runs/52245108938/cancel
+          fi
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 4f46c9d00c6e9c14f2f8ae9e3c5c82d88108a6a5
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.7.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Test lifecycle and native shutdown
+        timeout-minutes: 2
+        run: pnpm test
+      - run: pnpm exec electron-rebuild -f -o better-sqlite3
+      - run: pnpm dist:win
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.2.2
+          files: dist/*.zip
+          fail_on_unmatched_files: true
+          append_body: true
+          body: |
+            Windows x64 构建包含额外的 ConPTY 线程清理修复，源码见 [4f46c9d](https://github.com/GrimoireKS/pi-workbench/commit/4f46c9d00c6e9c14f2f8ae9e3c5c82d88108a6a5)。macOS 构建对应 v0.2.2 标签。
