@@ -1,0 +1,61 @@
+name: Publish v0.2.2
+on:
+  push:
+    branches: ['release/build-v0.2.2']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+            dist: dist:mac
+          - os: windows-latest
+            arch: x64
+            dist: dist:win
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 971aac9c051c6af064abf27313d424166c238a40
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+
+      - name: Install pnpm
+        run: npm install --global pnpm@11.7.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Test lifecycle and native shutdown
+        run: pnpm test
+      - name: Rebuild better-sqlite3 for Electron
+        run: pnpm exec electron-rebuild -f -o better-sqlite3
+      - name: Make the node-pty helper executable
+        if: runner.os == 'macOS'
+        run: chmod +x node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
+      - name: Package ZIP
+        run: pnpm run ${{ matrix.dist }}
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.2.2
+          target_commitish: 971aac9c051c6af064abf27313d424166c238a40
+          body: |
+            - 修复关闭过程中重新打开同一会话可能启动两个进程的问题。
+            - 终止失败时保留终端，支持重试。关闭运行中或状态未知的任务时需要确认。
+            - 添加单实例锁和本地诊断日志。可在设置中定位日志文件。
+            - Windows x64 和 macOS Apple Silicon 请下载对应 ZIP，完整解压后启动。
+          files: dist/*.zip
+          fail_on_unmatched_files: true
