@@ -56,6 +56,7 @@ function attachWindow(current: WorkbenchRuntime, rendererUrl: string): void {
       nodeIntegration: false,
       sandbox: true,
       webviewTag: false,
+      webgl: !app.commandLine.hasSwitch('disable-webgl'),
     },
   })
   mainWindow = window
