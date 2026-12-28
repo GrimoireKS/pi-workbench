@@ -25,6 +25,10 @@ async function deliverOutput(_event: IpcRendererEvent, { ptyId, seq, data }: Pty
 
 const workbench: WorkbenchApi = {
   getStatus: () => ipcRenderer.invoke(IPC.status),
+  settings: {
+    get: () => ipcRenderer.invoke(IPC.settingsGet),
+    save: (settings) => ipcRenderer.invoke(IPC.settingsSave, settings),
+  },
   sessions: {
     list: (request) => ipcRenderer.invoke(IPC.sessionList, request),
     search: (request) => ipcRenderer.invoke(IPC.sessionSearch, request),

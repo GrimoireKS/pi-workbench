@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -8,7 +9,9 @@ import { registerReadRoot, resolveWorkingDirectory } from '../fs-boundary'
 import type { SessionsClient } from '../sessions/client'
 import type { ResolvedSession } from '../sessions/messages'
 import { isSessionPath, makeKey } from '../sessions/paths'
+import type { SettingsStore } from '../settings/store'
 import { PtyBridge } from './bridge'
+import { resolvePtyLaunch, windowsSystemFile } from './launch'
 
 const MAX_TABS = 32
 const OUTPUT_HIGH_WATER = 256 * 1024 // UTF-16 units; node-pty may finish a read after pause().
@@ -48,19 +51,46 @@ interface Options {
   sessionsRoot: string
   environment: Promise<LoginEnvironment>
   bridgePath: Promise<string | null>
+  settings: SettingsStore
+}
+
+function validPid(pid: number): boolean {
+  return Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid
 }
 
 function sendGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
   // node-pty uses POSIX_SPAWN_SETSID on macOS and forkpty/login_tty on Linux.
   // Only call this with a PID obtained from a successful spawn above.
-  if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) return false
+  if (!validPid(pid)) return false
   try { process.kill(-pid, signal); return true } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
     return false
   }
 }
 
-async function stopGroup(pid: number): Promise<void> {
+async function stopGroup(pid: number, terminal: IPty, hasExited: () => boolean): Promise<void> {
+  if (process.platform === 'win32') {
+    if (hasExited()) return
+    try {
+      if (!validPid(pid)) return
+      // Run taskkill while the root PID is still available, including when node-pty has not
+      // received its first data event yet and would defer terminal.kill().
+      await new Promise<void>((resolve, reject) => {
+        execFile(windowsSystemFile('taskkill.exe', process.env), ['/PID', String(pid), '/T', '/F'],
+          { windowsHide: true, timeout: 2500 }, (error) => error ? reject(error) : resolve())
+      })
+    } catch (error) {
+      if (hasExited()) return
+      // taskkill diagnostics are localized. Probe only the positive PID to identify a normal exit race.
+      try { process.kill(pid, 0) } catch (probe) {
+        if ((probe as NodeJS.ErrnoException).code === 'ESRCH') return
+      }
+      throw error
+    } finally {
+      if (!hasExited()) terminal.kill()
+    }
+    return
+  }
   if (!sendGroup(pid, 'SIGTERM')) return
   const deadline = performance.now() + 2000
   while (sendGroup(pid, 0)) {
@@ -106,11 +136,6 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     ])
     const launch = await this.launchOptions()
     if (this.disposal) throw new Error('Terminal manager is closed')
-    // No await between the lookup, reservation and spawn; rapid clicks share this Tab.
-    const existing = this.bySessionId.get(resolved.sessionId) ?? this.byPath.get(path) ??
-      [...this.tabs.values()].find((tab) => !tab.closing && tab.reservation &&
-        (tab.reservation.sessionId === resolved.sessionId || tab.reservation.path === path))
-    if (existing) return existing.state
     return this.spawn(cwd, launch, { ...resolved, path })
   }
 
@@ -146,8 +171,23 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     return { piPath: environment.piPath, bridgePath, env: environment.env }
   }
 
-  private spawn(cwd: string, launch: Awaited<ReturnType<PtyManager['launchOptions']>>, reservation?: ResolvedSession): PtyTabState {
+  private reservedTab({ sessionId, path }: ResolvedSession): Tab | undefined {
+    return this.bySessionId.get(sessionId) ?? this.byPath.get(path) ??
+      [...this.tabs.values()].find((tab) => !tab.closing && tab.reservation &&
+        (tab.reservation.sessionId === sessionId || tab.reservation.path === path))
+  }
+
+  private async spawn(cwd: string, launch: Awaited<ReturnType<PtyManager['launchOptions']>>, reservation?: ResolvedSession): Promise<PtyTabState> {
     if (this.disposal) throw new Error('Terminal manager is closed')
+    const existing = reservation && this.reservedTab(reservation)
+    if (existing) return existing.state
+    const args = ['-e', launch.bridgePath]
+    if (reservation) args.push('--session', reservation.path)
+    const command = await resolvePtyLaunch(launch.piPath, args, launch.env, this.options.settings.get().settings)
+    if (this.disposal) throw new Error('Terminal manager is closed')
+    // Check again after resolving the executable. The reservation and spawn below are synchronous.
+    const concurrent = reservation && this.reservedTab(reservation)
+    if (concurrent) return concurrent.state
     if (this.tabs.size >= MAX_TABS) throw new Error('Too many terminal tabs')
     const ptyId = randomUUID()
     const signal = this.bridge.allocate(ptyId)
@@ -157,14 +197,10 @@ export class PtyManager extends EventEmitter<PtyEvents> {
       chunks: [], buffered: 0, paused: false, outputSeq: 0,
     }
     this.tabs.set(ptyId, tab)
-    const args = ['-e', launch.bridgePath]
-    if (reservation) args.push('--session', reservation.path)
     try {
-      const npmCli = process.platform === 'win32' && launch.piPath.endsWith('.js')
-      if (npmCli) args.unshift(launch.piPath)
-      const terminal = spawn(npmCli ? process.execPath : launch.piPath, args, {
+      const terminal = spawn(command.file, command.args, {
         cwd, cols: 80, rows: 24, name: 'xterm-256color',
-        env: { ...launch.env, ...(npmCli ? { ELECTRON_RUN_AS_NODE: '1' } : {}), TERM: 'xterm-256color', PI_WORKBENCH_PTY_ID: ptyId, PI_WORKBENCH_SIGNAL_FILE: signal },
+        env: { ...command.env, TERM: 'xterm-256color', PI_WORKBENCH_PTY_ID: ptyId, PI_WORKBENCH_SIGNAL_FILE: signal },
       })
       tab.terminal = terminal
       tab.subscriptions.push(terminal.onData((data) => this.queueOutput(tab, data)), terminal.onExit((event) => {
@@ -299,13 +335,9 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     const { ptyId } = tab.state
     this.bridge.forget(ptyId)
     const terminal = tab.terminal
-    tab.closing = (async () => {
-      if (!terminal) return
-      if (process.platform === 'win32') {
-        if (!tab.exit) terminal.kill()
-      } else await stopGroup(terminal.pid)
-    })()
-      .catch(() => { console.warn('Could not signal a Pi terminal process group.') })
+    tab.closing = Promise.resolve()
+      .then(() => terminal && stopGroup(terminal.pid, terminal, () => tab.exit !== undefined))
+      .catch(() => { console.warn('Could not clean up a Pi terminal process tree.') })
       .then(() => this.bridge.cleanup(ptyId)).finally(() => {
         for (const subscription of tab.subscriptions) subscription.dispose()
         tab.cleaned = true

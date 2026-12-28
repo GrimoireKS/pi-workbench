@@ -21,6 +21,7 @@ interface State {
   status: WorkbenchStatus | null
   filter: string
   searchOpen: boolean
+  settingsOpen: boolean
   groups: ProjectGroup[]
   nextCursor: string | null
   loadingSessions: boolean
@@ -47,6 +48,7 @@ interface State {
   loadMoreSessions(): void
   setFilter(value: string): void
   setSearchOpen(open: boolean): void
+  setSettingsOpen(open: boolean): void
   openSession(session: SessionMeta): Promise<void>
   openNew(group: ProjectGroup): Promise<void>
   openNewFromDialog(): Promise<void>
@@ -196,7 +198,7 @@ export const useWorkbench = create<State>((set, get) => {
       if (!get().tabs.some((tab) => tab.ptyId === state.ptyId)) updateTab(state)
       if (selection === current.selection) get().setActiveTab(state.ptyId)
     } catch {
-      if (connection === current) set({ errorBanner: '无法启动终端，请检查 pi、桥接扩展和工作目录。' })
+      if (connection === current) set({ errorBanner: '无法启动终端，请检查 Pi、终端启动设置、桥接扩展和工作目录。' })
     }
   }
 
@@ -205,6 +207,7 @@ export const useWorkbench = create<State>((set, get) => {
     status: null,
     filter: '',
     searchOpen: false,
+    settingsOpen: false,
     groups: [],
     nextCursor: null,
     loadingSessions: true,
@@ -286,7 +289,8 @@ export const useWorkbench = create<State>((set, get) => {
       clearTimeout(current.timer)
       current.timer = setTimeout(() => void querySessions(current), 200)
     },
-    setSearchOpen(searchOpen) { set({ searchOpen }) },
+    setSearchOpen(searchOpen) { if (!searchOpen || !get().settingsOpen) set({ searchOpen }) },
+    setSettingsOpen(settingsOpen) { set(settingsOpen ? { settingsOpen, searchOpen: false } : { settingsOpen }) },
     async openSession(session) {
       const { tabs, sessionOwners, status } = get()
       const existing = sessionOwners.get(session.sessionId) ?? tabs.find((tab) => tab.sessionKey === session.sessionKey)?.ptyId

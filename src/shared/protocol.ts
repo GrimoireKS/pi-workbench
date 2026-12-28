@@ -72,6 +72,16 @@ export interface WorkbenchStatus {
   bridgeAvailable: boolean
 }
 
+export type ProxyMode = 'inherit' | 'custom' | 'direct'
+export type TerminalLaunchMode = 'direct' | 'shell'
+export type ShellPreset = 'pwsh' | 'powershell' | 'git-bash' | 'cmd' | 'zsh' | 'bash' | 'custom'
+export type WorkbenchSettings = {
+  proxy: { mode: ProxyMode; url: string; noProxy: string }
+  terminal: { mode: TerminalLaunchMode; shell: ShellPreset; customShellPath: string }
+}
+export type WorkbenchPlatform = 'darwin' | 'win32' | 'linux' | (string & {})
+export type WorkbenchSettingsResponse = { settings: WorkbenchSettings; platform: WorkbenchPlatform }
+
 type Subscribe<T> = (listener: (event: T) => void) => () => void
 
 export interface SessionListRequest { filter: string; cursor?: string }
@@ -99,6 +109,10 @@ export interface PtyExit { ptyId: string; exitCode: number; signal?: number }
 
 export interface WorkbenchApi {
   getStatus(): Promise<WorkbenchStatus>
+  settings: {
+    get(): Promise<WorkbenchSettingsResponse>
+    save(settings: WorkbenchSettings): Promise<WorkbenchSettingsResponse>
+  }
   sessions: {
     list(request: SessionListRequest): Promise<SessionListResult>
     search(request: SessionSearchRequest): Promise<SessionSearchResult>
@@ -134,6 +148,8 @@ export interface WorkbenchApi {
 
 export const IPC = {
   status: 'workbench:get-status',
+  settingsGet: 'workbench:settings-get',
+  settingsSave: 'workbench:settings-save',
   sessionList: 'workbench:sessions:list',
   sessionSearch: 'workbench:sessions-search',
   sessionChange: 'workbench:sessions:changed',

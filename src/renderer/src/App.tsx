@@ -5,6 +5,7 @@ import { ActivityBar } from './panels/ActivityBar'
 import { ExplorerPanel } from './panels/ExplorerPanel'
 import { RightInspector } from './panels/RightInspector'
 import { SearchModal } from './panels/SearchModal'
+import { SettingsModal } from './panels/SettingsModal'
 import { Sidebar } from './panels/Sidebar'
 import { TerminalStage } from './panels/TerminalStage'
 import { Icon } from './panels/presentation'
@@ -20,6 +21,7 @@ export function App() {
   const theme = useWorkbench((s) => s.theme)
   const errorBanner = useWorkbench((s) => s.errorBanner)
   const searchOpen = useWorkbench((s) => s.searchOpen)
+  const settingsOpen = useWorkbench((s) => s.settingsOpen)
   const leftView = useWorkbench((s) => s.leftView)
   const activeFilePath = useWorkbench((s) => s.activeFilePath)
   const filePreviewRequest = useWorkbench((s) => s.filePreviewRequest)
@@ -31,7 +33,7 @@ export function App() {
   useEffect(() => initialize(), [initialize])
   useEffect(() => {
     function openSearch(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.altKey) return
+      if (event.defaultPrevented || event.isComposing || event.altKey || settingsOpen) return
       const key = event.key.toLowerCase()
       const quickOpen = key === 'k' && !event.shiftKey && (event.metaKey || event.ctrlKey)
       const forceOpen = key === 'f' && event.metaKey && event.shiftKey && !event.ctrlKey
@@ -43,7 +45,7 @@ export function App() {
     }
     window.addEventListener('keydown', openSearch, true)
     return () => window.removeEventListener('keydown', openSearch, true)
-  }, [setSearchOpen])
+  }, [setSearchOpen, settingsOpen])
 
   useEffect(() => {
     const firstPreview = !hadPreview.current
@@ -100,6 +102,7 @@ export function App() {
         </Panel>
       </Group>
       {searchOpen && <SearchModal />}
+      {settingsOpen && <SettingsModal />}
     </div>
   )
 }

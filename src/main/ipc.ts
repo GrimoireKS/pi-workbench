@@ -4,6 +4,7 @@ import type { ExplorerService } from './explorer/service'
 import type { PtyManager, PtyOutputBatch } from './pty/manager'
 import type { SessionsClient } from './sessions/client'
 import { validateSessionSearch } from './sessions/messages'
+import type { SettingsStore } from './settings/store'
 import type { SubagentObserver } from './subagents/observer'
 import { tailSubagentLog } from './subagents/tail'
 
@@ -11,6 +12,7 @@ interface Options {
   window: BrowserWindow
   rendererUrl: string
   status: Promise<WorkbenchStatus>
+  settings: SettingsStore
   sessions: SessionsClient
   pty: PtyManager // This manager and its tabs belong exclusively to this window.
   subagents: SubagentObserver
@@ -58,7 +60,7 @@ function explorerPath(value: unknown, min = 1): string {
   return path
 }
 
-export function registerIpc({ window, rendererUrl, status, sessions, pty, subagents, explorer }: Options): () => void {
+export function registerIpc({ window, rendererUrl, status, settings, sessions, pty, subagents, explorer }: Options): () => void {
   const contents = window.webContents
   const cleanup: (() => void)[] = []
   let disposed = false
@@ -97,6 +99,14 @@ export function registerIpc({ window, rendererUrl, status, sessions, pty, subage
   invoke(IPC.status, (args) => {
     if (args.length) invalid()
     return status
+  })
+  invoke(IPC.settingsGet, (args) => {
+    if (args.length) invalid()
+    return settings.get()
+  })
+  invoke(IPC.settingsSave, (args) => {
+    if (args.length !== 1) invalid()
+    return settings.save(args[0])
   })
   invoke(IPC.sessionList, (args) => {
     const { filter, cursor } = fields(args, ['filter'], ['cursor'])

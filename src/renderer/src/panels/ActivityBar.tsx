@@ -9,7 +9,7 @@ const views = [
 export function ActivityBar() {
   const leftView = useWorkbench((s) => s.leftView)
   const theme = useWorkbench((s) => s.theme)
-  const { setLeftView, setSearchOpen, toggleTheme } = useWorkbench.getState()
+  const { setLeftView, setSearchOpen, setSettingsOpen, toggleTheme } = useWorkbench.getState()
   const themeLabel = theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'
 
   return (
@@ -30,6 +30,10 @@ export function ActivityBar() {
         </button>
         <button type="button" className="activity-button" title={themeLabel} aria-label={themeLabel} onClick={toggleTheme}>
           <Icon name={theme === 'dark' ? 'sun' : 'moon'} className="size-[18px]" />
+        </button>
+        <button type="button" className="activity-button" title="设置" aria-label="设置"
+          aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}>
+          <Icon name="settings" className="size-[18px]" />
         </button>
       </div>
     </nav>

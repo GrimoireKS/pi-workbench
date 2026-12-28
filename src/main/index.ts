@@ -10,6 +10,7 @@ import { ExplorerService } from './explorer/service'
 import { registerIpc } from './ipc'
 import { PtyManager } from './pty/manager'
 import { SessionsClient } from './sessions/client'
+import { SettingsStore } from './settings/store'
 import { SubagentObserver } from './subagents/observer'
 
 const rendererFile = join(import.meta.dirname, '../renderer/index.html')
@@ -58,6 +59,7 @@ async function createWindow(): Promise<void> {
     : join(homedir(), '.pi', 'agent'), 'sessions')
   const userData = app.getPath('userData')
   await mkdir(userData, { recursive: true })
+  const settings = await SettingsStore.load(userData)
   if (quitting) return
 
   const sessions = new SessionsClient(sessionsRoot, join(userData, 'sessions.sqlite3'),
@@ -73,7 +75,7 @@ async function createWindow(): Promise<void> {
   })()
 
   try {
-    const manager = pty = await PtyManager.create({ sessions, sessionsRoot, environment, bridgePath })
+    const manager = pty = await PtyManager.create({ sessions, sessionsRoot, environment, bridgePath, settings })
     if (quitting) { await dispose(); return }
     const explorer = new ExplorerService(manager)
     const observer = subagents = new SubagentObserver(manager, login.env.PI_SUBAGENTS_TEMP_ROOT)
@@ -115,7 +117,7 @@ async function createWindow(): Promise<void> {
     window.webContents.on('will-redirect', (event) => event.preventDefault())
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
-    unregister = registerIpc({ window, rendererUrl, status, sessions, pty: manager, subagents: observer, explorer })
+    unregister = registerIpc({ window, rendererUrl, status, settings, sessions, pty: manager, subagents: observer, explorer })
     if (devUrl) await window.loadURL(devUrl.href)
     else await window.loadFile(rendererFile)
   } catch (error) {
