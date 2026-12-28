@@ -7,7 +7,10 @@ const { join } = require('node:path')
 const electron = require('electron')
 const profile = fs.mkdtempSync(join(tmpdir(), 'workbench-test-'))
 try {
-  const { error, status, signal } = spawnSync(electron, ['--noerrdialogs', join(__dirname, 'recovery.cjs')], {
+  // These assertions read xterm's DOM cells. Pass Chromium flags before Electron
+  // starts, so even hardware-accelerated runners use the same renderer.
+  const flags = ['--noerrdialogs', '--disable-gpu', '--disable-webgl', '--disable-backgrounding-occluded-windows']
+  const { error, status, signal } = spawnSync(electron, [...flags, join(__dirname, 'recovery.cjs')], {
     env: { ...process.env, WORKBENCH_TEST_PARENT: profile },
     stdio: 'inherit', timeout: 180000, killSignal: 'SIGKILL',
   })

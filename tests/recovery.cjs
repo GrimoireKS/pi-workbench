@@ -285,7 +285,14 @@ async function fail(error) {
   console.error(error)
   process.exitCode = 1
   setTimeout(() => app.exit(1), 2000)
-  try { console.error('UI', await run('document.body.innerText.slice(0,500)')) } catch {}
+  try {
+    console.error('UI', await run('document.body.innerText.slice(0,500)'))
+    console.error('Terminal snapshots', await run(`[...document.querySelectorAll('.terminal-shell')].map(el => ({
+      id: el.id, active: el.getAttribute('aria-hidden') === 'false',
+      rows: el.querySelectorAll('.xterm-rows > div').length, canvas: !!el.querySelector('canvas'),
+      text: el.querySelector('.xterm-rows')?.textContent.slice(0, 100),
+    }))`))
+  } catch {}
   try { console.error(fs.readFileSync(join(tmp,'profile','workbench.log'),'utf8').slice(-1200)) } catch {}
   allowClose = true
   app.on('before-quit', event => event.preventDefault())
