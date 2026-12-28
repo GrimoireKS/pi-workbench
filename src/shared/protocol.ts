@@ -33,6 +33,7 @@ export interface ProjectGroup {
   cwd: string
   cwdExists: boolean
   total: number
+  latestMtime: number
   sessions: SessionMeta[]
 }
 
@@ -65,7 +66,7 @@ export type SubagentLogTailResult =
 
 export type FsEntry = { name: string; path: string; isDirectory: boolean; size: number }
 export type FsListResult = { path: string; parentPath: string | null; entries: FsEntry[]; error?: string }
-export type SystemShortcuts = { home: string; shortcuts: { label: string; path: string }[] }
+export type SystemShortcuts = { home: string; drives: string[]; shortcuts: { label: string; path: string }[] }
 export type FsFileResult =
   | { status: 'ok'; name: string; path: string; content: string; truncated: boolean; size: number; ext: string }
   | { status: 'binary'; size: number }

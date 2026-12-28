@@ -1,8 +1,15 @@
 import { projectOrders, sessionOrders, type ProjectOrder, type SessionOrder } from '../../../shared/sorting'
-import { recall, remember } from '../layout'
+import { useRemembered } from '../layout'
 import { useEffect, useMemo, useState } from 'react'
 import { useWorkbench } from '../stores/workbench'
 import { dateTooltip, Icon, relativeTime, shortPath, StatusDot } from './presentation'
+
+type BulkMode = 'expand' | 'collapse'
+type BulkView = { mode: BulkMode; exceptions: string[] }
+
+function toggle(keys: string[], key: string) {
+  return keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]
+}
 
 export function Sidebar() {
   const status = useWorkbench((s) => s.status)
@@ -15,8 +22,15 @@ export function Sidebar() {
   const nextCursor = useWorkbench((s) => s.nextCursor)
   const order = useWorkbench(s => s.order)
   const { setOrder, setFilter, refreshSessions, loadMoreSessions, openSession, openNew, openNewFromDialog } = useWorkbench.getState()
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(recall<string[]>('collapsed', [])))
-  useEffect(() => remember('collapsed', [...collapsed]), [collapsed])
+  // Preserve the user's per-project choices while a bulk view is active.
+  // New pages inherit the view, and individual overrides stay temporary.
+  const [collapsed, setCollapsed] = useRemembered<string[]>('collapsed', [])
+  const [bulk, setBulk] = useRemembered<BulkView | null>('project-bulk', null)
+  const exceptions = useMemo(() => new Set(bulk?.exceptions ?? collapsed), [bulk, collapsed])
+  const toggleProject = (key: string) => {
+    if (bulk) setBulk({ ...bulk, exceptions: toggle(bulk.exceptions, key) })
+    else setCollapsed(current => toggle(current, key))
+  }
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000)
@@ -46,7 +60,7 @@ export function Sidebar() {
             <Icon name="search" className="size-3.5" />
             <input aria-label="按标题或路径搜索会话"
               placeholder="搜索标题或路径…" value={filter} maxLength={512}
-              onChange={(e) => { setCollapsed(new Set()); setFilter(e.target.value) }}
+              onChange={(e) => { if (!bulk) setCollapsed([]); setFilter(e.target.value) }}
               className="h-full min-w-0 flex-1 text-xs text-ink outline-none placeholder:text-muted" />
           </div>
           <button type="button" aria-label="刷新会话列表" title="刷新会话列表" className="quiet-button size-8 shrink-0"
@@ -59,7 +73,21 @@ export function Sidebar() {
             {!status.piAvailable ? '未找到 pi。请检查安装和登录 Shell 的 PATH；仍可浏览历史会话。' : '桥接扩展不可读，暂时无法启动终端。'}
           </p>
         )}
-        <h2 id="projects-heading" className="mt-4 px-1 text-[11px] font-semibold tracking-wide text-muted">项目与会话</h2>
+        <div className="mt-3 flex items-center gap-0.5 pl-1 text-[11px]">
+          <h2 id="projects-heading" className="mr-auto font-semibold tracking-wide text-muted">项目与会话</h2>
+          {(['expand', 'collapse'] as const).map(mode => {
+            const restore = bulk?.mode === mode
+            const label = mode === 'expand' ? '全部展开' : '全部收起'
+            return (
+              <button key={mode} type="button" disabled={!groups.length && !restore}
+                className={`quiet-button h-6 w-[52px] shrink-0 ${restore ? 'bg-selected text-accent' : ''}`}
+                title={restore ? '还原批量操作前的项目展开状态' : label}
+                onClick={() => setBulk(restore ? null : { mode, exceptions: [] })}>
+                {restore ? '还原' : label}
+              </button>
+            )
+          })}
+        </div>
         <div className="mt-1.5 grid gap-1 px-1 text-[11px] text-muted">
           <label className="flex items-center gap-2">项目
             <select aria-label="项目排序" className="min-w-0 flex-1 rounded-md bg-raised px-1.5 py-1 text-ink"
@@ -78,30 +106,36 @@ export function Sidebar() {
       <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-0.5 pb-3">
         {!groups.length && <p className="px-2 py-3 text-xs text-muted">{loading ? '正在读取会话…' : filter.trim() ? '没有匹配的会话。' : '暂无历史会话。'}</p>}
         {groups.map((group) => {
-          const expanded = !collapsed.has(group.projectKey)
+          const expanded = bulk?.mode === 'collapse' ? exceptions.has(group.projectKey) : !exceptions.has(group.projectKey)
           return (
             <section key={group.projectKey} className="mb-2.5 last:mb-0">
               <div className="flex min-w-0 items-center gap-1">
                 <button type="button" aria-expanded={expanded} aria-controls={`group-${group.projectKey}`} title={group.cwd}
-                  onClick={() => setCollapsed((current) => {
-                    const next = new Set(current)
-                    if (expanded) next.add(group.projectKey)
-                    else next.delete(group.projectKey)
-                    return next
-                  })}
+                  onClick={() => toggleProject(group.projectKey)}
                   className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-left text-xs hover:bg-raised">
                   <Icon name="chevron" className={`size-3 text-muted transition-transform motion-reduce:transition-none ${expanded ? 'rotate-90' : ''}`} />
                   <Icon name="folder" className="size-3.5 text-muted" />
-                  <span className="truncate font-semibold">{shortPath(group.cwd)}</span>
-                  <span aria-label={`${group.total} 条会话`} title={`已加载 ${group.sessions.length} / ${group.total}`} className="shrink-0 text-[10px] text-muted tabular-nums">{group.total}</span>
-                  {!group.cwdExists && (
-                    <span title="目录缺失，不可启动" className="status-badge [--badge-color:var(--wb-danger)]">目录缺失</span>
-                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate font-semibold">{shortPath(group.cwd)}</span>
+                      <span aria-label={`${group.total} 条会话`} title={`已加载 ${group.sessions.length} / ${group.total}`}
+                        className="shrink-0 text-[10px] text-muted tabular-nums">{group.total}</span>
+                    </span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted tabular-nums">
+                      <time className="truncate" dateTime={new Date(group.latestMtime).toISOString()}
+                        title={`项目最近更新 · ${dateTooltip(group.latestMtime)}`}>
+                        {relativeTime(group.latestMtime, now)}更新
+                      </time>
+                      {!group.cwdExists && (
+                        <span title="目录缺失，不可启动" className="status-badge [--badge-color:var(--wb-danger)]">目录缺失</span>
+                      )}
+                    </span>
+                  </span>
                 </button>
                 {group.cwdExists && (
-                  <button type="button" className="quiet-button project-new h-6 shrink-0 gap-0.5 px-1.5 text-[11px]" disabled={!canLaunch}
-                    aria-label={`在 ${shortPath(group.cwd)} 新建会话`} onClick={() => void openNew(group)}>
-                    <Icon name="plus" className="size-3" />新建
+                  <button type="button" className="quiet-button project-new size-6 shrink-0" disabled={!canLaunch}
+                    title={`在 ${group.cwd} 新建会话`} aria-label={`在 ${shortPath(group.cwd)} 新建会话`} onClick={() => void openNew(group)}>
+                    <Icon name="plus" className="size-3.5" />
                   </button>
                 )}
               </div>
