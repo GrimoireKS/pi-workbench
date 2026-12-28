@@ -165,10 +165,10 @@ export function registerIpc({ window, rendererUrl, status, settings, sessions, p
     if (choice === 'directory') {
       const cwd = await explorer.resolveDirectoryForSession(project.cwd)
       if (await shell.openPath(cwd)) throw new Error('Cannot open project')
-    } else if (choice === 'cwd') clipboard.writeText(project.cwd)
+    } else if (choice === 'cwd') await clipboard.writeText(project.cwd)
     else if (session && choice === 'reveal') shell.showItemInFolder(await pty.validSessionPath(session.path))
-    else if (session && choice === 'path') clipboard.writeText(session.path)
-    else if (session && choice === 'id') clipboard.writeText(session.sessionId)
+    else if (session && choice === 'path') await clipboard.writeText(session.path)
+    else if (session && choice === 'id') await clipboard.writeText(session.sessionId)
     return choice
   })
   invoke(IPC.recover, args => {

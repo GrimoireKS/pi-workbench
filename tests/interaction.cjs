@@ -57,23 +57,27 @@ async function checkInput({ wc, run, poll, id, readInput }) {
     wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: end, y })
     await poll(() => run(`!!document.querySelector('${root} button[aria-label="复制终端选区"]')`), 'selection')
   }
+  const expectCopy = (text, label) => poll(async () => (await clipboard.readText()) === text, label, 3000)
   if (process.platform === 'darwin') {
     await select(2)
     key(['meta'])
-    await poll(() => clipboard.readText() === 'PI', 'Command+C clipboard', 3000)
+    await expectCopy('PI', 'Command+C clipboard')
+    await select(3)
+    wc.copy()
+    await expectCopy('PID', 'native macOS Copy action')
   }
   await select(4)
   key(['control'])
-  await poll(async () => await clipboard.readText() === 'PID-', 'Ctrl+C clipboard', 3000)
+  await expectCopy('PID-', 'Ctrl+C clipboard')
   await select(3)
   key(['control', 'shift'])
-  await poll(async () => await clipboard.readText() === 'PID', 'Ctrl+Shift+C clipboard', 3000)
+  await expectCopy('PID', 'Ctrl+Shift+C clipboard')
   await select(2)
   await run(`document.querySelector('${root} button[aria-label="复制终端选区"]').click()`)
-  await poll(async () => await clipboard.readText() === 'PI', 'copy button', 3000)
+  await expectCopy('PI', 'copy button')
   await select(4)
   for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, button: 'right', clickCount: 1, x: row.x, y: row.y })
-  await poll(async () => await clipboard.readText() === 'PID-', 'right-click copy', 3000)
+  await expectCopy('PID-', 'right-click copy')
   assert.equal(readInput(), original + '你好')
   for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, button: 'left', clickCount: 1, x: row.x, y: row.y })
   key(['control'])
@@ -165,18 +169,27 @@ async function checkSidebar(run, poll, tmp) {
   const { Menu, shell } = require('electron')
   const popup = Menu.prototype.popup, showItem = shell.showItemInFolder
   let revealed
+  let action = '定位 Pi 会话文件'
+  const contextMenu = () => run(`document.querySelector('.session-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`)
   try {
     Menu.prototype.popup = function (options) {
       assert(this.items.some(item => item.label === '恢复会话'))
-      const item = this.items.find(item => item.label === '定位 Pi 会话文件')
+      const item = this.items.find(item => item.label === action)
       item.click({}, undefined, undefined)
       options.callback()
     }
     shell.showItemInFolder = path => { revealed = path }
-    await run(`document.querySelector('.session-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`)
+    await contextMenu()
     await poll(() => revealed, 'session context menu')
     assert.equal(revealed, require('node:path').join(tmp, 'agent', 'sessions', '--Alpha--', '0.jsonl'))
-    console.log('PASS session context menu targets the indexed JSONL file')
+    for (const [label, expected] of [
+      ['复制会话路径', revealed], ['复制会话 ID', 'Alpha0'], ['复制项目路径', require('node:path').join(tmp, 'Alpha')],
+    ]) {
+      action = label
+      await contextMenu()
+      await poll(async () => (await clipboard.readText()) === expected, label, 3000)
+    }
+    console.log('PASS session context menu targets the indexed JSONL file and copies paths and ID')
   } finally {
     Menu.prototype.popup = popup
     shell.showItemInFolder = showItem
