@@ -1,13 +1,13 @@
-name: Release Pi Workbench v0.3.1
+name: Apple Silicon v0.3.1 via Intel macOS
 on:
   push:
     branches: ['release/build-v0.3.1']
 permissions:
   contents: read
 jobs:
-  build_win:
-    name: Test and package win-x64
-    runs-on: windows-latest
+  build_mac:
+    name: Test and package mac-arm64
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
@@ -23,83 +23,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
         timeout-minutes: 3
-      - run: pnpm exec electron-rebuild -f -o better-sqlite3
-      - run: pnpm run dist:win
-      - uses: actions/upload-artifact@v4
-        with:
-          name: win-x64
-          path: dist/Pi-Workbench-0.3.1-win-x64.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 2
-
-  publish_win:
-    needs: build_win
-    name: Publish win-x64
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    concurrency:
-      group: publish-pi-workbench-v0.3.1
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: win-x64
-          path: dist
-      - name: Validate ZIP and publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          file="dist/Pi-Workbench-0.3.1-win-x64.zip"
-          unzip -tq "$file"
-          sha256sum "$file"
-          if gh release view v0.3.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.3.1" --jq '.object.sha')" = 2dd112e5449ede7c48fc0db3e29cf117de023316
-            if gh release view v0.3.1 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$(basename "$file")"; then exit 0; fi
-            gh release upload v0.3.1 "$file" --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create v0.3.1 "$file" --repo "$GITHUB_REPOSITORY" \
-              --target 2dd112e5449ede7c48fc0db3e29cf117de023316 --title 'Pi Workbench v0.3.1' --notes-file - <<'NOTES'
-          ### 项目与会话
-
-          - 左栏首页显示项目完整路径、会话数量和最近会话时间。点击文件夹查看该项目的会话，点击旁边的 `+` 新建会话。
-          - 两级列表取代原来的树形视图。返回全部项目时保留路径筛选和滚动位置。项目和会话分别排序，长列表在项目内分页。
-          - 修复索引再次扫描时的 SQLite 参数绑定错误，项目最近活动时间可自动刷新。
-
-          ### 文件预览
-
-          - 新增常见语言的语法高亮，支持 Python、TypeScript、PowerShell、Shell、SQL、JSON、YAML 等。
-          - Markdown 可切换预览与源码，支持表格、任务列表和代码块高亮。
-          - 默认开启软换行，行号仍对应原始行，复制全文保留原文。
-
-          ### 安装与更新
-
-          请先安装 Pi CLI。更新前保存工作并退出旧版，完整解压 ZIP 到新目录后启动。Windows x64 版未签名，macOS Apple Silicon 版未经 Apple 公证。
-          NOTES
-          fi
-
-  build_mac:
-    name: Test and package mac-arm64
-    runs-on: macos-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: 2dd112e5449ede7c48fc0db3e29cf117de023316
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          architecture: arm64
-      - run: npm install --global pnpm@11.7.0
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
-        timeout-minutes: 3
-      - run: pnpm exec electron-rebuild -f -o better-sqlite3
+      - run: pnpm exec electron-rebuild -f -o better-sqlite3 --arch arm64
       - run: chmod +x node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
       - run: pnpm run dist:mac
       - name: Verify Apple Silicon app
@@ -107,7 +31,7 @@ jobs:
           set -eu
           app="dist/mac-arm64/Pi Workbench.app"
           for bin in "$app/Contents/MacOS/Pi Workbench" "$app/Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/darwin-arm64.node" "$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/"{pty.node,spawn-helper}; do
-            lipo -verify_arch arm64 "$bin"
+            lipo "$bin" -verify_arch arm64
           done
           test -x "$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper"
       - uses: actions/upload-artifact@v4
