@@ -20,6 +20,26 @@ async function waitFor(gone: () => boolean, timeout: number): Promise<boolean> {
   return true
 }
 
+// Darwin can report EPERM while the last group member is a zombie.
+// Only ESRCH confirms that the whole group has disappeared.
+function groupGone(pid: number): boolean {
+  try { return !signal(-pid, 0) }
+  catch (error) {
+    if (process.platform === 'darwin' && (error as NodeJS.ErrnoException).code === 'EPERM') return false
+    throw error
+  }
+}
+
+async function signalGroup(pid: number, value: NodeJS.Signals): Promise<boolean> {
+  try { return signal(-pid, value) }
+  catch (error) {
+    // The last process may have started exiting before we sent the signal.
+    if (process.platform === 'darwin' && (error as NodeJS.ErrnoException).code === 'EPERM' &&
+        await waitFor(() => groupGone(pid), 300)) return false
+    throw error
+  }
+}
+
 function taskkill(pid: number, force: boolean): Promise<void> {
   const args = ['/PID', String(pid), '/T']
   if (force) args.push('/F')
@@ -64,11 +84,11 @@ export async function stopGroup(terminal: IPty, hasExited: () => boolean): Promi
     if (await waitFor(gone, 1500)) return releaseWindowsPipes(terminal)
   } else {
     // node-pty creates a separate process group. A shell exiting alone is insufficient.
-    if (!signal(-pid, 'SIGTERM')) return
-    const gone = () => !signal(-pid, 0)
+    if (!await signalGroup(pid, 'SIGTERM')) return
+    const gone = () => groupGone(pid)
     if (await waitFor(gone, 2000)) return
     record('force-stop', { pid })
-    if (!signal(-pid, 'SIGKILL') || await waitFor(gone, 1500)) return
+    if (!await signalGroup(pid, 'SIGKILL') || await waitFor(gone, 1500)) return
   }
   throw new Error('Could not confirm terminal shutdown')
 }

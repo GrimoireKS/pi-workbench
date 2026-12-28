@@ -11,7 +11,7 @@
   },
   "scripts": {
     "test": "node --test tests/lifecycle.test.mjs",
-    "test:recovery": "pnpm build && electron tests/recovery.cjs",
+    "test:recovery": "pnpm build && node tests/run-desktop.cjs",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",

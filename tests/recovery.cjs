@@ -9,7 +9,8 @@ const { setTimeout: wait } = require('node:timers/promises')
 const { pathToFileURL } = require('node:url')
 const root = resolve(__dirname, '..')
 // Match fs.promises.realpath in the application, including expanded Windows 8.3 aliases.
-const tmp = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), 'workbench-crash-')))
+const parent = process.env.WORKBENCH_TEST_PARENT
+const tmp = fs.realpathSync.native(fs.mkdtempSync(join(parent || tmpdir(), 'workbench-crash-')))
 // Inspect xterm's DOM rows instead of GPU pixels in this integration test.
 app.commandLine.appendSwitch('disable-webgl')
 const dir = join(tmp, 'project')
@@ -275,20 +276,28 @@ async function shutdown(pids) {
   windowNow().close()
   await closed
   assert(pids.every(pid => !alive(pid)), 'orphaned child')
+  if (parent) fs.writeFileSync(join(parent, 'passed'), 'ok')
   console.log('PASS explicit close, no surviving children')
   if (process.platform === 'darwin') app.quit()
 }
 const watchdog = setTimeout(() => fail(Error('recovery test timeout')), 150000)
 async function fail(error) {
   console.error(error)
+  process.exitCode = 1
+  setTimeout(() => app.exit(1), 2000)
   try { console.error('UI', await run('document.body.innerText.slice(0,500)')) } catch {}
   try { console.error(fs.readFileSync(join(tmp,'profile','workbench.log'),'utf8').slice(-1200)) } catch {}
   allowClose = true
   app.on('before-quit', event => event.preventDefault())
   windowNow()?.close()
-  setTimeout(() => app.exit(1), 1200)
-  process.exitCode = 1
 }
-app.on('quit', () => { clearTimeout(watchdog); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 2 }) })
+app.on('quit', () => {
+  clearTimeout(watchdog)
+  if (!parent) fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 2 })
+})
+process.on('uncaughtException', error => {
+  console.error('Uncaught exception in Electron recovery test', error)
+  app.exit(1)
+})
 process.on('unhandledRejection', fail)
 main().catch(fail)

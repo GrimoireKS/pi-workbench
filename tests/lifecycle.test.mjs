@@ -384,3 +384,28 @@ test('read-only history pages past the search index limit and invalidates on app
   assert.equal((await read(-1)).total, 543)
   await assert.rejects(history(root, { path, sessionId: 'changed' }, { page: 0, query: '', branch: '' }))
 })
+
+test('macOS waits out a zombie group but never treats a permission denial as proof of exit', async () => {
+  let time = 0
+  let persistent = false
+  const calls = []
+  const host = {
+    platform: 'darwin', pid: 123,
+    kill(pid, signal) {
+      assert.equal(pid, -3456)
+      calls.push(signal)
+      if (!persistent && signal === 'SIGTERM') return true
+      const code = persistent || time < 100 ? 'EPERM' : 'ESRCH'
+      throw Object.assign(new Error(code), { code })
+    },
+  }
+  const { stopGroup } = load('pty/stop', {
+    './launch': launch, '../diagnostics': diagnostics,
+    'node:timers/promises': { setTimeout: async ms => { time += ms } },
+  }, host, { now: () => time })
+  await stopGroup({ pid: 3456 }, () => true)
+  assert.deepEqual(calls, ['SIGTERM', 0, 0, 0])
+  persistent = true
+  await assert.rejects(stopGroup({ pid: 3456 }, () => true), { code: 'EPERM' })
+  assert(!calls.includes('SIGKILL'))
+})

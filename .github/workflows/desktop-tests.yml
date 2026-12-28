@@ -50,6 +50,7 @@ jobs:
         if: runner.os == 'macOS'
         run: chmod +x node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
       - name: Test desktop interactions and renderer recovery
+        timeout-minutes: 5
         env:
           TEST_INPUT: '1'
           TEST_ALL_SHELLS: '1'
