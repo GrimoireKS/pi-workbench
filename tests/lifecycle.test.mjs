@@ -264,6 +264,8 @@ test('sidebar ranks whole projects and their sessions before paging and filterin
   assert.equal(first('count', 'messages').sessions[0].sessionId, '104')
   assert.equal(first('count', 'title').sessions[0].title, 'A Match')
   assert.equal(first('count', 'title', 'match').cwd, alpha)
+  assert.equal(first('name', 'created').latestMtime, 20)
+  assert.equal(first('name', 'title', 'Match Y').latestMtime, 20)
   for (const project of Object.keys(sorting.projectOrders)) {
     for (const session of Object.keys(sorting.sessionOrders)) {
       const request = { filter: '', order: { project, session } }
@@ -294,3 +296,43 @@ test('Windows Pi cursor default respects user overrides and leaves the parent en
   const explicit = await resolvePtyLaunch('pi.exe', [], { PI_HARDWARE_CURSOR: '0' }, shell)
   assert.equal(explicit.env.PI_HARDWARE_CURSOR, '0')
 })
+
+test('Windows explorer lists logical drives, refreshes and expands home shortcuts with Windows separators', async () => {
+  const win32 = require('node:path').win32
+  const home = 'C:\\Users\\alice'
+  const host = { platform: 'win32', env: { SystemRoot: 'C:\\Windows' } }
+  let output = 'D:\\\r\nC:\\\r\nd:\\\r\nE:\\\r\nnot-a-drive\r\n'
+  const drives = load('explorer/drives', {
+    '../pty/launch': launch,
+    'node:child_process': { execFile(file, args, options, callback) {
+      assert.equal(file, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
+      assert.equal(options.windowsHide, true)
+      assert(args.includes('-NoProfile'))
+      callback(output ? null : Error('unavailable'), output)
+    } },
+  }, host)
+  const { ExplorerService } = load('explorer/service', {
+    './drives': drives, 'node:path': win32, 'node:os': { homedir: () => home },
+    '../fs-boundary': { resolveWorkingDirectory: async path => path },
+  }, host)
+  const explorer = new ExplorerService({})
+  const first = await explorer.getShortcuts()
+  assert.deepEqual(first.drives, ['C:\\', 'D:\\', 'E:\\'])
+  assert.deepEqual(first.shortcuts.map(s => s.path), [home, home + '\\Documents\\projects', home + '\\Documents', home + '\\Desktop'])
+  assert.equal(await explorer.resolveDirectoryForSession('D:\\work'), 'D:\\work')
+  output = 'C:\\\r\nF:\\\r\n'
+  assert.deepEqual((await explorer.getShortcuts()).drives, ['C:\\', 'F:\\'])
+  output = ''
+  assert.deepEqual(await drives.windowsDrives('D:\\user'), ['C:\\', 'D:\\'])
+})
+
+if (process.platform === 'win32') {
+  test('native drive enumeration includes Windows and the checkout volume', async () => {
+    const { windowsDrives } = load('explorer/drives', { '../pty/launch': launch })
+    const drives = await windowsDrives(require('node:os').homedir())
+    for (const path of [process.env.SystemRoot, process.cwd()]) {
+      assert(drives.includes(require('node:path').parse(path).root.toUpperCase()), path)
+    }
+    console.log('Windows drive roots:', drives.join(' '))
+  })
+}

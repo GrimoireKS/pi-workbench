@@ -3,6 +3,7 @@ import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } fro
 import { StringDecoder } from 'node:string_decoder'
 import type { FsEntry, FsFileResult, FsListResult, SystemShortcuts, WorkbenchApi } from '../../shared/protocol'
 import { isMissing, readRange, registerReadRoot, resolveWorkingDirectory, type ReadRoot } from '../fs-boundary'
+import { windowsDrives } from './drives'
 import type { PtyManager } from '../pty/manager'
 
 const MAX_ENTRIES = 500
@@ -48,12 +49,15 @@ export class ExplorerService {
   constructor(private readonly pty: Pick<PtyManager, 'getCwd'>) {}
 
   async getShortcuts(): Promise<SystemShortcuts> {
-    const candidates = ['~', '~/Documents/projects', '~/Documents', '~/Desktop', parse(this.home).root]
+    const windows = process.platform === 'win32'
+    const drives = windows ? windowsDrives(this.home) : []
+    const candidates = ['~', join('~', 'Documents', 'projects'), join('~', 'Documents'), join('~', 'Desktop')]
+    if (!windows) candidates.push(parse(this.home).root)
     const shortcuts = await Promise.all(candidates.map(async (label) => {
       const path = await this.resolveDirectoryForSession(label).catch(() => null)
       return path === null ? null : { label, path }
     }))
-    return { home: this.home, shortcuts: shortcuts.filter((shortcut) => shortcut !== null) }
+    return { home: this.home, drives: await drives, shortcuts: shortcuts.filter((shortcut) => shortcut !== null) }
   }
 
   async listPath({ path: requestedPath, showHidden = false }: Parameters<ExplorerApi['listPath']>[0]): Promise<FsListResult> {

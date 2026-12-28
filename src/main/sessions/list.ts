@@ -5,7 +5,7 @@ import { toSessionMeta, type SessionRow, type openIndex } from './schema'
 
 const PAGE_SIZE = 100
 type Rank = number | string
-type ListRow = SessionRow & { project_rank: Rank; session_rank: Rank; total: number }
+type ListRow = SessionRow & { project_rank: Rank; session_rank: Rank; total: number; updated: number }
 
 // Rank the filtered index before paging. The two tie-breakers also distinguish
 // projects with identical directory names and sessions with identical titles.
@@ -31,7 +31,9 @@ export function createSessionList(db: ReturnType<typeof openIndex>) {
       WHERE @afterProject IS NULL OR (project_rank, cwd, session_rank, path) > (@afterProject, @cwd, @afterSession, @path)
       ORDER BY project_rank, cwd, session_rank, path LIMIT ${PAGE_SIZE + 1}
     )
-    SELECT s.*, r.total, r.project_rank, r.session_rank
+    SELECT s.*, r.total, r.project_rank, r.session_rank,
+      CASE WHEN @filter = '' THEN r.updated ELSE
+        (SELECT max(mtime) FROM sessions WHERE cwd = r.cwd) END AS updated
     FROM selected r JOIN sessions s ON s.rowid = r.id
     ORDER BY r.project_rank, r.cwd, r.session_rank, r.path
   `)
@@ -59,7 +61,7 @@ export function createSessionList(db: ReturnType<typeof openIndex>) {
       let group = groups.get(row.cwd)
       if (!group) {
         group = { projectKey: makeKey('project', row.cwd), cwd: row.cwd, cwdExists: !!row.cwd_exists,
-          total: row.total, sessions: [] }
+          total: row.total, latestMtime: row.updated, sessions: [] }
         groups.set(row.cwd, group)
       }
       group.sessions.push(toSessionMeta(row))

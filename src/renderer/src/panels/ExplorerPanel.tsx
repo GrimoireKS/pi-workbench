@@ -61,6 +61,18 @@ export function ExplorerPanel({ visible }: { visible: boolean }) {
           </button>
         </div>
       </header>
+      {shortcuts && shortcuts.drives.length > 0 && (
+        <nav aria-label="驱动器" className="flex max-h-24 shrink-0 flex-wrap items-center gap-1 overflow-y-auto border-b border-line px-2 py-1.5">
+          {shortcuts.drives.map(root => (
+            <button key={root} type="button" title={root} aria-label={`打开 ${root[0]} 盘`}
+              aria-current={path?.slice(0, 3).toUpperCase() === root ? 'location' : undefined}
+              className="inline-flex items-center gap-1 rounded-md border border-line bg-card px-2 py-1 text-xs font-medium text-muted hover:bg-raised aria-[current=location]:bg-selected aria-[current=location]:text-accent"
+              onClick={() => setDirectory(root)}>
+              <Icon name="drive" className="size-3.5" />{root.slice(0, 2)}
+            </button>
+          ))}
+        </nav>
+      )}
       {shortcuts && shortcuts.shortcuts.length > 0 && (
         <nav aria-label="常用目录" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line px-2 py-1.5">
           {shortcuts.shortcuts.map(({ label, path: shortcut }) => (

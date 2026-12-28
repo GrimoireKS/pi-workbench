@@ -27,6 +27,7 @@ const paths = {
   chevron: <path d="m9 6 6 6-6 6" />,
   clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
   close: <path d="m6 6 12 12M18 6 6 18" />,
+  drive: <><path d="M3 13 6 5h12l3 8" /><rect x="3" y="13" width="18" height="6" rx="2" /><path d="M6 16h1m3 0h1" /></>,
   eye: <><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" /><circle cx="12" cy="12" r="2.5" /></>,
   file: <><path d="M6 3h8l4 4v14H6zM14 3v5h4" /><path d="M9 12h6m-6 4h6" /></>,
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,
