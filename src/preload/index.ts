@@ -24,6 +24,7 @@ async function deliverOutput(_event: IpcRendererEvent, { ptyId, seq, data }: Pty
 }
 
 const workbench: WorkbenchApi = {
+  showDiagnostics: () => ipcRenderer.invoke(IPC.showDiagnostics),
   getStatus: () => ipcRenderer.invoke(IPC.status),
   settings: {
     get: () => ipcRenderer.invoke(IPC.settingsGet),

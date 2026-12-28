@@ -34,6 +34,7 @@ export interface ProjectGroup {
 }
 
 export interface PtyTabState {
+  closeFailed?: boolean
   exitNotice?: string
   ptyId: string
   sessionKey: string | null
@@ -109,6 +110,7 @@ export interface PtyOutput { ptyId: string; data: string }
 export interface PtyExit { notice?: string; ptyId: string; exitCode: number; signal?: number }
 
 export interface WorkbenchApi {
+  showDiagnostics(): Promise<void>
   getStatus(): Promise<WorkbenchStatus>
   settings: {
     get(): Promise<WorkbenchSettingsResponse>
@@ -126,7 +128,7 @@ export interface WorkbenchApi {
     pickAndOpenNew(): Promise<PtyTabState | null>
     write(request: { ptyId: string; data: string }): Promise<void>
     resize(request: { ptyId: string; cols: number; rows: number }): Promise<void>
-    close(request: { ptyId: string }): Promise<void>
+    close(request: { ptyId: string }): Promise<boolean>
     // Return a Promise to defer delivery of the next batch (e.g. until xterm's write callback).
     onOutput: (listener: (event: PtyOutput) => void | Promise<void>) => () => void
     onExit: Subscribe<PtyExit>
@@ -149,6 +151,7 @@ export interface WorkbenchApi {
 
 export const IPC = {
   status: 'workbench:get-status',
+  showDiagnostics: 'workbench:show-diagnostics',
   settingsGet: 'workbench:settings-get',
   settingsSave: 'workbench:settings-save',
   sessionList: 'workbench:sessions:list',

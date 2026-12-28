@@ -247,7 +247,11 @@ export const useWorkbench = create<State>((set, get) => {
           current.dirty = true
           scheduleRefresh(current)
         }),
-        api.pty.onState((state) => { if (valid() && !current.exited.has(state.ptyId)) updateTab(state) }),
+        api.pty.onState((state) => {
+          if (!valid() || current.exited.has(state.ptyId)) return
+          updateTab(state)
+          if (state.closeFailed) fail('无法确认终端进程已退出，请重试关闭或在设置中查看诊断日志。')
+        }),
         api.pty.onExit(({ ptyId, exitCode, notice }) => {
           if (!valid()) return
           current.exited.add(ptyId)
@@ -326,10 +330,10 @@ export const useWorkbench = create<State>((set, get) => {
       if (current.exited.has(ptyId)) { removeTab(ptyId); return }
       current.closing.add(ptyId)
       try {
-        await current.api.pty.close({ ptyId })
+        if (!await current.api.pty.close({ ptyId })) return
         if (connection === current) { current.exited.add(ptyId); removeTab(ptyId) }
       } catch {
-        if (connection === current) set({ errorBanner: '无法关闭终端，请重试。' })
+        if (connection === current) set({ errorBanner: '无法确认终端进程已退出，已保留标签页。请重试关闭或在设置中查看诊断日志。' })
       } finally {
         current.closing.delete(ptyId)
       }

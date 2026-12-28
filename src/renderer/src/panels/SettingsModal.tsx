@@ -185,6 +185,10 @@ export function SettingsModal() {
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface/60 px-4 py-2.5">
           <p className="text-xs text-muted">保存后对新打开或新建的 Pi 会话立即生效</p>
           <div className="ml-auto flex items-center gap-2">
+            <button type="button" className="quiet-button min-h-9 px-3 text-xs"
+              onClick={() => void window.workbench.showDiagnostics().catch(() => setError('无法定位诊断日志。'))}>
+              查看诊断日志
+            </button>
             <button type="button" disabled={saving} onClick={close} className="quiet-button min-h-9 px-3 text-xs">取消</button>
             <button type="submit" disabled={!settings || saving} className="primary-button">
               {saving ? '正在保存…' : '保存设置'}

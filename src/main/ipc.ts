@@ -1,3 +1,5 @@
+import { confirmClose } from './close-confirmation'
+import { diagnosticsFile, flushDiagnostics, record } from './diagnostics'
 import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { IPC, type PtyExit, type PtyTabState, type WorkbenchStatus } from '../shared/protocol'
 import type { ExplorerService } from './explorer/service'
@@ -96,6 +98,11 @@ export function registerIpc({ window, rendererUrl, status, settings, sessions, p
     try { contents.send(channel, ...args) } catch { /* The renderer may have gone away. */ }
   }
 
+  invoke(IPC.showDiagnostics, async args => {
+    if (args.length) invalid()
+    await flushDiagnostics()
+    shell.showItemInFolder(diagnosticsFile())
+  })
   invoke(IPC.status, (args) => {
     if (args.length) invalid()
     return status
@@ -150,7 +157,15 @@ export function registerIpc({ window, rendererUrl, status, settings, sessions, p
     const { ptyId, cols, rows } = fields(args, ['ptyId', 'cols', 'rows'])
     pty.resize(terminalId(ptyId), integer(cols, 1, 1000), integer(rows, 1, 1000))
   })
-  invoke(IPC.ptyClose, (args) => pty.close(terminalId(fields(args, ['ptyId']).ptyId)))
+  invoke(IPC.ptyClose, async args => {
+    const id = terminalId(fields(args, ['ptyId']).ptyId)
+    if (!confirmClose(window, pty.list().filter(tab => tab.ptyId === id), false)) {
+      record('close-cancelled', { ptyId: id })
+      return false
+    }
+    await pty.close(id)
+    return true
+  })
   receive(IPC.ptyOutputReady, (args) => {
     if (args.length !== 1 || typeof args[0] !== 'boolean') invalid()
     pty.setOutputReady(args[0])
