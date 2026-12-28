@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import type { WorkbenchApi } from '../../shared/protocol'
+import { recall, remember } from './layout'
 import { ActivityBar } from './panels/ActivityBar'
 import { ExplorerPanel } from './panels/ExplorerPanel'
 import { RightInspector } from './panels/RightInspector'
@@ -27,7 +28,8 @@ export function App() {
   const filePreviewRequest = useWorkbench((s) => s.filePreviewRequest)
   const { initialize, setRightPanelOpen, setErrorBanner, setSearchOpen } = useWorkbench.getState()
   const rightPanelRef = usePanelRef()
-  const hadPreview = useRef(false)
+  const hadPreview = useRef(!!activeFilePath)
+  const layout = useRef(recall<Record<string, number> | undefined>('panels', undefined))
 
   useLayoutEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
   useEffect(() => initialize(), [initialize])
@@ -50,7 +52,7 @@ export function App() {
   useEffect(() => {
     const firstPreview = !hadPreview.current
     hadPreview.current = activeFilePath !== null
-    if (!activeFilePath) return
+    if (!activeFilePath || (!filePreviewRequest && layout.current)) return
     const panel = rightPanelRef.current
     if (!panel) return
     if (panel.isCollapsed()) panel.expand()
@@ -77,20 +79,20 @@ export function App() {
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-stage text-ink antialiased">
       <ActivityBar />
-      <Group orientation="horizontal" className="min-w-0 flex-1 overflow-hidden">
-        <Panel defaultSize="19%" minSize="208px" maxSize="36%">
+      <Group defaultLayout={layout.current} onLayoutChanged={value => remember('panels', value)} orientation="horizontal" className="min-w-0 flex-1 overflow-hidden">
+        <Panel id="left" defaultSize="19%" minSize="208px" maxSize="36%">
           <div id="sidebar-sessions" className="h-full" hidden={leftView !== 'sessions'}><Sidebar /></div>
           <div id="sidebar-explorer" className="h-full" hidden={leftView !== 'explorer'}>
             <ExplorerPanel visible={leftView === 'explorer'} />
           </div>
         </Panel>
         <Separator className="workbench-separator app-no-drag" />
-        <Panel defaultSize="55%" minSize="20%">
+        <Panel id="center" defaultSize="55%" minSize="20%">
           <TerminalStage toggleRightPanel={toggleRightPanel} notice={notice} />
         </Panel>
         <Separator className="workbench-separator app-no-drag" />
         <Panel
-          panelRef={rightPanelRef}
+          id="right" panelRef={rightPanelRef}
           defaultSize="26%"
           minSize={activeFilePath ? '328px' : '192px'}
           maxSize={activeFilePath ? '65%' : '40%'}

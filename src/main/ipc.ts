@@ -1,9 +1,11 @@
+import type { Recovery } from './recovery'
 import { confirmClose } from './close-confirmation'
 import { diagnosticsFile, flushDiagnostics, record } from './diagnostics'
 import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { IPC, type PtyExit, type PtyTabState, type WorkbenchStatus } from '../shared/protocol'
 import type { ExplorerService } from './explorer/service'
-import type { PtyManager, PtyOutputBatch } from './pty/manager'
+import type { PtyManager } from './pty/manager'
+import type { PtyOutputBatch } from './pty/screen'
 import type { SessionsClient } from './sessions/client'
 import { validateSessionSearch } from './sessions/messages'
 import type { SettingsStore } from './settings/store'
@@ -16,7 +18,9 @@ interface Options {
   status: Promise<WorkbenchStatus>
   settings: SettingsStore
   sessions: SessionsClient
-  pty: PtyManager // This manager and its tabs belong exclusively to this window.
+  pty: PtyManager
+  recovery: Recovery
+  ready(): void
   subagents: SubagentObserver
   explorer: ExplorerService
 }
@@ -62,18 +66,22 @@ function explorerPath(value: unknown, min = 1): string {
   return path
 }
 
-export function registerIpc({ window, rendererUrl, status, settings, sessions, pty, subagents, explorer }: Options): () => void {
+export function registerIpc({ window, rendererUrl, status, settings, sessions, pty, subagents, explorer, recovery, ready }: Options): () => void {
   const contents = window.webContents
   const cleanup: (() => void)[] = []
   let disposed = false
   let pickingDirectory = false
 
   function canSend(): boolean {
-    return !disposed && !window.isDestroyed() && !contents.isDestroyed() && contents.mainFrame?.url === rendererUrl
+    // WebContents can outlive its RenderFrameHost between a crash and reload.
+    try {
+      return !disposed && !window.isDestroyed() && !contents.isDestroyed() &&
+        !contents.isCrashed() && contents.mainFrame?.url === rendererUrl
+    } catch { return false }
   }
 
   function authorized(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
-    return event.sender === contents && canSend() && event.senderFrame === contents.mainFrame
+    try { return event.sender === contents && canSend() && event.senderFrame === contents.mainFrame } catch { return false }
   }
 
   function invoke(channel: Channel, handler: (args: unknown[]) => unknown): void {
@@ -98,6 +106,14 @@ export function registerIpc({ window, rendererUrl, status, settings, sessions, p
     try { contents.send(channel, ...args) } catch { /* The renderer may have gone away. */ }
   }
 
+  invoke(IPC.recover, args => {
+    if (args.length) invalid()
+    return { layout: recovery.layout, safe: recovery.safe }
+  })
+  receive(IPC.saveLayout, args => {
+    if (args.length !== 1) invalid()
+    recovery.layout = text(args[0], 256 * 1024, 0)
+  })
   invoke(IPC.showDiagnostics, async args => {
     if (args.length) invalid()
     await flushDiagnostics()
@@ -159,7 +175,7 @@ export function registerIpc({ window, rendererUrl, status, settings, sessions, p
   })
   invoke(IPC.ptyClose, async args => {
     const id = terminalId(fields(args, ['ptyId']).ptyId)
-    if (!confirmClose(window, pty.list().filter(tab => tab.ptyId === id), false)) {
+    if (!confirmClose(window, pty.list().filter(tab => tab.ptyId === id && !tab.exitNotice), false)) {
       record('close-cancelled', { ptyId: id })
       return false
     }
@@ -169,6 +185,7 @@ export function registerIpc({ window, rendererUrl, status, settings, sessions, p
   receive(IPC.ptyOutputReady, (args) => {
     if (args.length !== 1 || typeof args[0] !== 'boolean') invalid()
     pty.setOutputReady(args[0])
+    if (args[0]) ready()
   })
   receive(IPC.ptyOutputAck, (args) => {
     const { ptyId, seq } = fields(args, ['ptyId', 'seq'])

@@ -19,6 +19,11 @@ function load(name, mocks = {}, host = process, clock = performance) {
   new Function('exports', 'require', 'process', 'performance', outputText)(exports, resolve, host, clock)
   return exports
 }
+const { Terminal } = require('@xterm/headless')
+const screenModule = load('pty/screen', {
+  '@xterm/headless': { default: require('@xterm/headless') },
+  '@xterm/addon-serialize': { default: require('@xterm/addon-serialize') },
+})
 const diagnostics = load('diagnostics')
 const launch = load('pty/launch', { '../settings/store': load('settings/store') })
 const paths = load('sessions/paths')
@@ -28,7 +33,8 @@ const key = paths.makeKey('session', session.path)
 function fixture(stopGroup) {
   const terminals = []
   const { PtyManager } = load('pty/manager', {
-    './stop': { stopGroup }, './launch': launch, '../diagnostics': diagnostics, '../sessions/paths': paths,
+    './screen': screenModule, './stop': { stopGroup }, './launch': launch,
+    '../diagnostics': diagnostics, '../sessions/paths': paths,
     'node-pty': { spawn() {
       const term = {
         pid: 9999, onData() { return { dispose() {} } },
@@ -158,4 +164,74 @@ test('native process exits after a close request', { timeout: 20000 }, async t =
   await stopGroup(terminal, () => done)
   await exited.promise
   assert.throws(() => process.kill(terminal.pid, 0), { code: 'ESRCH' })
+})
+
+function screenFixture(t) {
+  const packets = [], replies = [], pauses = []
+  const screen = new screenModule.TerminalScreen('one', {
+    output: packet => packets.push(packet),
+    throttle: paused => pauses.push(paused),
+    reply: data => replies.push(data),
+    drained() {},
+  })
+  t.after(() => screen.dispose())
+  return { screen, packets, replies, pauses }
+}
+
+async function until(check) {
+  const end = performance.now() + 5000
+  while (!check()) {
+    assert(performance.now() < end, 'timed out waiting for terminal parser')
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
+async function restoreScreen(t, packet) {
+  const term = new Terminal({ ...packet.snapshot, allowProposedApi: true, scrollback: 2000 })
+  t.after(() => term.dispose())
+  await new Promise(resolve => term.write(packet.data, resolve))
+  return term.buffer.active
+}
+
+test('reconnect restores cursor, color and size, ignores stale ACK and sends subsequent data once', async t => {
+  const { screen, packets, replies } = screenFixture(t)
+  screen.connect(true)
+  screen.connect(false)
+  screen.resize(95, 31)
+  screen.write('\x1b[32mgreen\x1b[0m\x1b[6n')
+  await until(() => replies.length)
+  assert.deepEqual(replies, ['\x1b[1;6R'])
+  screen.connect(true)
+  await until(() => packets.length === 2)
+  const [old, current] = packets
+  assert.deepEqual(current.snapshot, { cols: 95, rows: 31 })
+  const buffer = await restoreScreen(t, current)
+  assert.equal(buffer.cursorX, 5)
+  assert.equal(buffer.getLine(0).translateToString(true), 'green')
+  assert.equal(buffer.getLine(0).getCell(0).getFgColor(), 2)
+  screen.write(' next')
+  screen.acknowledge(old.seq)
+  assert.equal(packets.length, 2)
+  screen.acknowledge(current.seq)
+  await until(() => packets.length === 3)
+  assert.equal(packets[2].data, ' next')
+  assert.equal(packets[2].snapshot, undefined)
+  screen.acknowledge(packets[2].seq)
+  assert(screen.idle)
+})
+
+test('slow renderer cannot stall PTY parsing and receives a bounded replacement snapshot', async t => {
+  const { screen, packets, pauses } = screenFixture(t)
+  screen.connect(true)
+  screen.write('discard-first\r\n' + 'abcdefghij\r\n'.repeat(25000) + 'tail')
+  await until(() => pauses.length === 2)
+  assert.deepEqual(pauses, [true, false])
+  assert.equal(packets.length, 1)
+  screen.acknowledge(packets[0].seq)
+  assert.equal(packets.length, 2)
+  assert(packets[1].snapshot)
+  assert(!packets[1].data.includes('discard-first'))
+  const buffer = await restoreScreen(t, packets[1])
+  assert.equal(buffer.length, 2024)
+  assert.equal(buffer.getLine(buffer.baseY + buffer.cursorY).translateToString(true), 'tail')
 })

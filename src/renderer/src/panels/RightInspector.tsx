@@ -1,3 +1,4 @@
+import { recall, remember } from '../layout'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import { useWorkbench, type FileTab, type RightTab } from '../stores/workbench'
@@ -127,6 +128,7 @@ export function RightInspector() {
   const activeFilePath = useWorkbench((s) => s.activeFilePath)
   const activeFile = fileTabs.find(({ path }) => path === activeFilePath)
   const contextRef = usePanelRef()
+  const layout = useRef(recall<Record<string, number> | undefined>('inspector-layout', undefined))
   const [contextOpen, setContextOpen] = useState(true)
 
   function toggleContext() {
@@ -137,7 +139,9 @@ export function RightInspector() {
 
   return (
     <aside id="right-inspector" aria-label="项目侧栏" inert={!open} className="h-full min-w-0 bg-observer">
-      <Group orientation="horizontal" id="inspector-split" className="h-full min-w-0">
+      <Group defaultLayout={activeFile ? layout.current : undefined}
+        onLayoutChanged={value => { if (activeFile) remember('inspector-layout', value) }}
+        orientation="horizontal" id="inspector-split" className="h-full min-w-0">
         {activeFile && (
           <Panel id="inspector-preview-pane" defaultSize="58%" minSize="168px">
             <PreviewPane files={fileTabs} activeFile={activeFile} contextOpen={contextOpen} toggleContext={toggleContext} />

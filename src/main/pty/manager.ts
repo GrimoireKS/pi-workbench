@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { stopGroup } from './stop'
 import { spawn, type IDisposable, type IPty } from 'node-pty'
-import type { PiBridgeSnapshotV1, PtyExit, PtyOutput, PtyTabState } from '../../shared/protocol'
+import type { PiBridgeSnapshotV1, PtyExit, PtyTabState } from '../../shared/protocol'
 import type { LoginEnvironment } from '../env'
 import { registerReadRoot, resolveWorkingDirectory } from '../fs-boundary'
 import type { SessionsClient } from '../sessions/client'
@@ -12,13 +12,9 @@ import { isSessionPath, makeKey } from '../sessions/paths'
 import type { SettingsStore } from '../settings/store'
 import { PtyBridge } from './bridge'
 import { resolvePtyLaunch } from './launch'
+import { TerminalScreen, type PtyOutputBatch } from './screen'
 
 const MAX_TABS = 32
-const OUTPUT_HIGH_WATER = 256 * 1024 // UTF-16 units; node-pty may finish a read after pause().
-const OUTPUT_LOW_WATER = OUTPUT_HIGH_WATER / 2
-const OUTPUT_BATCH = 32 * 1024
-
-export interface PtyOutputBatch extends PtyOutput { seq: number }
 interface PtyEvents {
   output: [PtyOutputBatch]
   exit: [PtyExit]
@@ -38,13 +34,10 @@ interface Tab {
   closing?: Promise<void>
   deferred?: PiBridgeSnapshotV1
   exit?: PtyExit
+  notice?: string
   discard: boolean
   cleaned: boolean
-  chunks: string[]
-  buffered: number
-  paused: boolean
-  outputSeq: number
-  inFlight?: PtyOutputBatch
+  screen: TerminalScreen
 }
 
 interface Options {
@@ -162,7 +155,19 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     const tab: Tab = {
       state: { ptyId, sessionKey: null, sessionId: null, cwd: null, turnStatus: null },
       subscriptions: [], reservation, seq: 0, discard: false, cleaned: false,
-      chunks: [], buffered: 0, paused: false, outputSeq: 0,
+      screen: new TerminalScreen(ptyId, {
+        output: batch => this.emit('output', batch),
+        throttle: paused => {
+          if (tab.terminal && !tab.exit) {
+            if (paused) tab.terminal.pause()
+            else tab.terminal.resume()
+          }
+        },
+        reply: data => {
+          if (!tab.exit && !tab.closing) tab.terminal?.write(data)
+        },
+        drained: () => this.finish(tab),
+      }),
     }
     this.tabs.set(ptyId, tab)
     try {
@@ -173,12 +178,12 @@ export class PtyManager extends EventEmitter<PtyEvents> {
       })
       tab.terminal = terminal
       record('started', { ptyId, pid: terminal.pid, mode, runtime: command.runtime })
-      tab.subscriptions.push(terminal.onData((data) => this.queueOutput(tab, data)), terminal.onExit((event) => {
+      tab.subscriptions.push(terminal.onData((data) => tab.screen.write(data)), terminal.onExit((event) => {
         tab.exit = { ptyId, exitCode: event.exitCode, signal: event.signal }
         const elapsed = Math.round(performance.now() - started)
         record('exit', { ptyId, code: event.exitCode, elapsedMs: elapsed })
-        if (process.platform === 'win32' && !tab.closing && (event.exitCode !== 0 || elapsed < 10000)) {
-          tab.exit.notice = `进程已退出 · 代码 ${event.exitCode} · ${mode} · ${command.runtime} · ${elapsed} ms`
+        if (!tab.closing && (!this.outputReady || event.exitCode !== 0 || (process.platform === 'win32' && elapsed < 10000))) {
+          tab.notice = `进程已退出 · 代码 ${event.exitCode} · ${mode} · ${command.runtime} · ${elapsed} ms`
         }
         if (!tab.closing) void this.beginClose(tab, false).catch(() => {
           this.emit('state', { ...tab.state, closeFailed: true })
@@ -189,6 +194,7 @@ export class PtyManager extends EventEmitter<PtyEvents> {
       void this.beginClose(tab, true).catch(() => record('spawn-cleanup-failed', { ptyId }))
       throw new Error('Could not start the Pi terminal')
     }
+    if (this.outputReady) tab.screen.connect(true)
     this.emit('spawn', cwd)
     return tab.state
   }
@@ -250,53 +256,22 @@ export class PtyManager extends EventEmitter<PtyEvents> {
   }
 
   write(ptyId: string, data: string): void { this.liveTerminal(ptyId).write(data) }
-  resize(ptyId: string, cols: number, rows: number): void { this.liveTerminal(ptyId).resize(cols, rows) }
-
-  private queueOutput(tab: Tab, data: string): void {
-    if (!data || tab.discard) return
-    tab.chunks.push(data)
-    tab.buffered += data.length
-    if (!tab.paused && tab.buffered >= OUTPUT_HIGH_WATER && !tab.exit) {
-      tab.paused = true
-      tab.terminal?.pause()
-    }
-    this.pump(tab)
-  }
-
-  private pump(tab: Tab): void {
-    if (this.outputReady && !tab.inFlight && tab.chunks.length) {
-      let length = 0
-      let count = 0
-      for (const chunk of tab.chunks) {
-        length += chunk.length
-        count++
-        if (length >= OUTPUT_BATCH) break
-      }
-      tab.inFlight = { ptyId: tab.state.ptyId, data: tab.chunks.splice(0, count).join(''), seq: ++tab.outputSeq }
-      this.emit('output', tab.inFlight)
-    }
-    this.finish(tab)
+  resize(ptyId: string, cols: number, rows: number): void {
+    this.liveTerminal(ptyId).resize(cols, rows)
+    this.tabs.get(ptyId)?.screen.resize(cols, rows)
   }
 
   setOutputReady(ready: boolean): void {
     if (ready === this.outputReady) return
     this.outputReady = ready
-    if (ready) for (const tab of this.tabs.values()) {
-      if (tab.inFlight) this.emit('output', tab.inFlight)
-      else this.pump(tab)
+    for (const tab of this.tabs.values()) {
+      if (!ready && tab.exit && !tab.discard) tab.notice ??= `进程已退出 · 代码 ${tab.exit.exitCode}`
+      tab.screen.connect(ready)
     }
   }
 
   acknowledge(ptyId: string, seq: number): void {
-    const tab = this.tabs.get(ptyId)
-    if (!tab || tab.inFlight?.seq !== seq) return
-    tab.buffered -= tab.inFlight.data.length
-    tab.inFlight = undefined
-    if (tab.paused && tab.buffered <= OUTPUT_LOW_WATER && !tab.exit) {
-      tab.paused = false
-      tab.terminal?.resume()
-    }
-    this.pump(tab)
+    this.tabs.get(ptyId)?.screen.acknowledge(seq)
   }
 
   close(ptyId: string): Promise<void> {
@@ -343,15 +318,20 @@ export class PtyManager extends EventEmitter<PtyEvents> {
 
   private discardOutput(tab: Tab): void {
     tab.discard = true
-    tab.chunks = []
-    tab.inFlight = undefined
-    tab.buffered = 0
-    tab.paused = false
+    tab.screen.dispose()
   }
 
   private finish(tab: Tab): void {
-    if (!tab.cleaned || tab.inFlight || tab.chunks.length) return
+    if (!tab.cleaned || (!tab.discard && (!this.outputReady || !tab.screen.idle))) return
     const { ptyId } = tab.state
+    if (tab.notice && !tab.discard) {
+      if (!tab.state.exitNotice) {
+        tab.state = { ...tab.state, exitNotice: tab.notice }
+        this.emit('state', tab.state)
+      }
+      return
+    }
+    tab.screen.dispose()
     if (this.tabs.delete(ptyId) && tab.terminal) this.emit('exit', tab.exit ?? { ptyId, exitCode: -1 })
   }
 

@@ -1,3 +1,4 @@
+import { safeMode } from '../layout'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -46,7 +47,7 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
   useEffect(() => {
     const host = hostRef.current!
     const term = new Terminal({
-      cols: 80, rows: 24, scrollback: 5000, cursorBlink: true,
+      cols: 80, rows: 24, scrollback: 2000, cursorBlink: true,
       fontFamily: '"SF Mono", "JetBrains Mono", "Fira Code", Menlo, Monaco, monospace',
       fontSize: 13, lineHeight: 1.35, theme: palettes[useWorkbench.getState().theme],
       linkHandler: { activate: openLink },
@@ -55,15 +56,32 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
     term.loadAddon(fit)
     term.loadAddon(new WebLinksAddon(openLink))
     term.open(host)
+    delete host.dataset.restored
     view.current = { term, fit }
 
     let disposed = false
     let finishWrite: (() => void) | undefined
-    const detach = attachPtyOutput(ptyId, (data) => new Promise<void>((done) => {
+    let replay = true
+    const detach = attachPtyOutput(ptyId, ({ data, snapshot }) => new Promise<void>((done) => {
       finishWrite = done
-      term.write(data, () => { finishWrite = undefined; done() })
+      if (snapshot) {
+        replay = true
+        delete host.dataset.restored
+        term.reset()
+        term.resize(snapshot.cols, snapshot.rows)
+      }
+      term.write(data, () => {
+        if (snapshot && !disposed) {
+          replay = false
+          host.dataset.restored = 'true'
+          host.dispatchEvent(new Event('screen-restored'))
+        }
+        finishWrite = undefined
+        done()
+      })
     }))
     const input = term.onData((data) => {
+      if (replay) return
       if (useWorkbench.getState().tabs.find((tab) => tab.ptyId === ptyId)?.exitNotice) return
       // Bound each IPC message, including large pastes, without splitting surrogate pairs.
       for (let start = 0; start < data.length;) {
@@ -111,8 +129,9 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
     const schedule = () => { if (!frame) frame = requestAnimationFrame(layout) }
     const layout = () => {
       frame = 0
-      if (host.clientWidth === 0 || host.clientHeight === 0) return
-      if (!triedWebgl) {
+      if (!host.dataset.restored || host.clientWidth === 0 || host.clientHeight === 0) return
+      if (useWorkbench.getState().tabs.find(tab => tab.ptyId === ptyId)?.exitNotice) return
+      if (!safeMode && !triedWebgl) {
         triedWebgl = true
         try {
           addon = new WebglAddon()
@@ -129,9 +148,11 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
       }
     }
     const observer = new ResizeObserver(schedule)
+    host.addEventListener('screen-restored', schedule)
     observer.observe(host)
     schedule()
     return () => {
+      host.removeEventListener('screen-restored', schedule)
       observer.disconnect()
       cancelAnimationFrame(frame)
       releaseWebgl()

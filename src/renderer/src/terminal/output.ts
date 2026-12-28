@@ -1,13 +1,14 @@
-import type { WorkbenchApi } from '../../../shared/protocol'
+import type { WorkbenchApi, PtyOutput } from '../../../shared/protocol'
 
-type WriteOutput = (data: string) => Promise<void>
+type WriteOutput = (data: PtyOutput) => Promise<void>
 const views = new Map<string, WriteOutput>()
-const pending = new Map<string, { data: string; done: () => void }>()
+const pending = new Map<string, { data: PtyOutput; done: () => void }>()
 
 // Main allows one unacknowledged batch per PTY. Hold that batch until its view
 // mounts, then acknowledge only after xterm has parsed it (including hidden tabs).
 export function connectPtyOutput(pty: WorkbenchApi['pty']): () => void {
-  const unsubscribe = pty.onOutput(({ ptyId, data }) => {
+  const unsubscribe = pty.onOutput((data) => {
+    const { ptyId } = data
     const write = views.get(ptyId)
     if (write) return write(data)
     return new Promise<void>((done) => { pending.set(ptyId, { data, done }) })

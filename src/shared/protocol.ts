@@ -106,10 +106,12 @@ export interface SessionSearchHit {
   matchTimestamp: number | null // Unix milliseconds for message matches.
 }
 export interface SessionSearchResult { hits: SessionSearchHit[]; total: number; query: string }
-export interface PtyOutput { ptyId: string; data: string }
-export interface PtyExit { notice?: string; ptyId: string; exitCode: number; signal?: number }
+export interface PtyOutput { ptyId: string; data: string; snapshot?: { cols: number; rows: number } }
+export interface PtyExit { ptyId: string; exitCode: number; signal?: number }
 
 export interface WorkbenchApi {
+  recover(): Promise<{ layout: string; safe: boolean }>
+  saveLayout(layout: string): void
   showDiagnostics(): Promise<void>
   getStatus(): Promise<WorkbenchStatus>
   settings: {
@@ -151,6 +153,8 @@ export interface WorkbenchApi {
 
 export const IPC = {
   status: 'workbench:get-status',
+  recover: 'workbench:recover',
+  saveLayout: 'workbench:layout',
   showDiagnostics: 'workbench:show-diagnostics',
   settingsGet: 'workbench:settings-get',
   settingsSave: 'workbench:settings-save',

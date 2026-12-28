@@ -12,11 +12,11 @@ const outputListeners = new Set<OutputListener>()
 const inFlight = new Map<string, number>()
 let outputEpoch = 0
 
-async function deliverOutput(_event: IpcRendererEvent, { ptyId, seq, data }: PtyOutput & { seq: number }) {
+async function deliverOutput(_event: IpcRendererEvent, { ptyId, seq, data, snapshot }: PtyOutput & { seq: number }) {
   if (inFlight.get(ptyId) === seq || outputListeners.size === 0) return
   inFlight.set(ptyId, seq)
   const epoch = outputEpoch
-  await Promise.allSettled([...outputListeners].map(async (listener) => listener({ ptyId, data })))
+  await Promise.allSettled([...outputListeners].map(async (listener) => listener({ ptyId, data, snapshot })))
   if (epoch === outputEpoch && inFlight.get(ptyId) === seq) {
     inFlight.delete(ptyId)
     ipcRenderer.send(IPC.ptyOutputAck, { ptyId, seq })
@@ -24,6 +24,8 @@ async function deliverOutput(_event: IpcRendererEvent, { ptyId, seq, data }: Pty
 }
 
 const workbench: WorkbenchApi = {
+  recover: () => ipcRenderer.invoke(IPC.recover),
+  saveLayout: layout => ipcRenderer.send(IPC.saveLayout, layout),
   showDiagnostics: () => ipcRenderer.invoke(IPC.showDiagnostics),
   getStatus: () => ipcRenderer.invoke(IPC.status),
   settings: {

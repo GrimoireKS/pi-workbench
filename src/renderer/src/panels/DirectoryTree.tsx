@@ -1,3 +1,4 @@
+import { recall, remember } from '../layout'
 import { useEffect, useState } from 'react'
 import type { FsEntry, FsListResult } from '../../../shared/protocol'
 import { useWorkbench } from '../stores/workbench'
@@ -35,7 +36,9 @@ function DirectoryBranch({ path, depth, source }: { path: string; depth: number;
 }
 
 function DirectoryRow({ entry, path, depth, source }: { entry: FsEntry; path: string; depth: number; source: DirectorySource }) {
-  const [state, setState] = useState<'unopened' | 'expanded' | 'collapsed'>('unopened')
+  const key = 'tree:' + (source.navigate ? 'explorer:' : 'project:') + entry.path
+  const [state, setState] = useState<'unopened' | 'expanded' | 'collapsed'>(() =>
+    recall(key, false) ? 'expanded' : 'unopened')
   const { openNewSessionAtPath } = useWorkbench.getState()
   const expanded = state === 'expanded'
   return (
@@ -44,7 +47,10 @@ function DirectoryRow({ entry, path, depth, source }: { entry: FsEntry; path: st
         <button type="button" title={source.navigate ? `${entry.path}\n双击进入` : entry.path} aria-expanded={expanded}
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1.5 text-left text-xs hover:bg-raised"
           onClick={(event) => {
-            if (!source.navigate || event.detail < 2) setState(expanded ? 'collapsed' : 'expanded')
+            if (!source.navigate || event.detail < 2) {
+              remember(key, expanded ? undefined : true)
+              setState(expanded ? 'collapsed' : 'expanded')
+            }
           }}
           onDoubleClick={source.navigate ? () => source.navigate?.(entry.path) : undefined}>
           <Icon name="chevron" className={`size-3 text-muted ${expanded ? 'rotate-90' : ''}`} />

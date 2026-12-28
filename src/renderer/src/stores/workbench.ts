@@ -1,3 +1,4 @@
+import { remember, recall } from '../layout'
 import { create } from 'zustand'
 import type { ProjectGroup, PtyTabState, SessionMeta, SubagentRunDto, SystemShortcuts, WorkbenchApi, WorkbenchStatus } from '../../../shared/protocol'
 import { connectPtyOutput, forgetPtyOutput } from '../terminal/output'
@@ -240,6 +241,8 @@ export const useWorkbench = create<State>((set, get) => {
       const valid = () => connection === current
       const fail = (message: string) => { if (valid()) set({ errorBanner: message }) }
       let receivedRuns = false
+      const selected = recall<string | null>('selected', null)
+      const order = recall<string[]>('order', [])
       const unsubscribe = [
         connectPtyOutput(api.pty),
         api.sessions.onChange(() => {
@@ -252,16 +255,13 @@ export const useWorkbench = create<State>((set, get) => {
           updateTab(state)
           if (state.closeFailed) fail('无法确认终端进程已退出，请重试关闭或在设置中查看诊断日志。')
         }),
-        api.pty.onExit(({ ptyId, exitCode, notice }) => {
+        api.pty.onExit(({ ptyId, exitCode }) => {
           if (!valid()) return
+          // Main keeps an ended tab until dismissal. An exit event always removes it.
+          const ended = get().tabs.some(tab => tab.ptyId === ptyId && tab.exitNotice)
           current.exited.add(ptyId)
-          if (notice && !current.closing.has(ptyId)) {
-            // Keep xterm mounted for scrollback, but release session ownership immediately.
-            updateTab({ ptyId, sessionKey: null, sessionId: null, cwd: null, turnStatus: null, exitNotice: notice })
-            return
-          }
           removeTab(ptyId)
-          if (exitCode !== 0 && !current.closing.has(ptyId)) fail(`终端已退出（代码 ${exitCode}）。`)
+          if (exitCode !== 0 && !ended && !current.closing.has(ptyId)) fail(`终端已退出（代码 ${exitCode}）。`)
         }),
         api.subagents.onChange((subagents) => {
           if (valid()) { receivedRuns = true; set({ subagents }) }
@@ -271,7 +271,14 @@ export const useWorkbench = create<State>((set, get) => {
       void api.pty.list().then((tabs) => {
         if (!valid()) return
         const existing = new Map(get().tabs.map((tab) => [tab.ptyId, tab]))
-        for (const tab of tabs) if (!current.exited.has(tab.ptyId) && !existing.has(tab.ptyId)) updateTab(tab)
+        const live = new Map(tabs.filter(tab => !current.exited.has(tab.ptyId)).map(tab => [tab.ptyId, tab]))
+        for (const [id, tab] of existing) live.set(id, tab)
+        const ids = [...new Set([...order.filter(id => live.has(id)), ...live.keys()])]
+        const next = ids.map(id => live.get(id)!)
+        const active = !current.selection && selected && live.has(selected) ? selected : get().activePtyId
+        set({ tabs: next, sessionOwners: getOwners(next, get().sessionOwners),
+          activePtyId: active && live.has(active) ? active : ids[0] ?? null,
+          launchLabels: new Map([...get().launchLabels].filter(([id]) => live.has(id))) })
       }, () => fail('无法加载终端列表。'))
       void api.subagents.list().then((subagents) => {
         if (valid() && !receivedRuns) set({ subagents })
@@ -376,3 +383,21 @@ export const useWorkbench = create<State>((set, get) => {
     setErrorBanner(errorBanner) { set({ errorBanner }) },
   }
 })
+
+export function restoreWorkbench(): void {
+  useWorkbench.setState({
+    filter: recall('filter', ''), leftView: recall<LeftView>('leftView', 'sessions'),
+    rightTab: recall<RightTab>('rightTab', 'files'), rightPanelOpen: recall('rightPanelOpen', true),
+    fileTabs: recall<FileTab[]>('fileTabs', []), activeFilePath: recall<string | null>('activeFilePath', null),
+    launchLabels: new Map(recall<[string, LaunchLabel][]>('labels', [])),
+    searchOpen: recall('searchOpen', false),
+  })
+  useWorkbench.subscribe((state, prev) => {
+    for (const key of ['filter', 'leftView', 'rightTab', 'rightPanelOpen', 'fileTabs', 'activeFilePath', 'searchOpen'] as const) {
+      if (state[key] !== prev[key]) remember(key, state[key])
+    }
+    if (state.activePtyId !== prev.activePtyId) remember('selected', state.activePtyId)
+    if (state.tabs !== prev.tabs) remember('order', state.tabs.map(tab => tab.ptyId))
+    if (state.launchLabels !== prev.launchLabels) remember('labels', [...state.launchLabels])
+  })
+}

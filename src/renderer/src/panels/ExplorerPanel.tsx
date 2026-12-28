@@ -1,3 +1,4 @@
+import { useRemembered } from '../layout'
 import { useCallback, useState } from 'react'
 import { useWorkbench } from '../stores/workbench'
 import { DirectoryEntries, useDirectoryListing } from './DirectoryTree'
@@ -39,8 +40,8 @@ export function ExplorerPanel({ visible }: { visible: boolean }) {
   const error = useWorkbench((s) => s.explorerError)
   const canLaunch = useWorkbench((s) => !!(s.status?.piAvailable && s.status.bridgeAvailable))
   const refreshShortcuts = useWorkbench((s) => s.refreshExplorerShortcuts)
-  const [directory, setDirectory] = useState<string | null>(null)
-  const [showHidden, setShowHidden] = useState(false)
+  const [directory, setDirectory] = useRemembered<string | null>('ExplorerPanel.directory', null)
+  const [showHidden, setShowHidden] = useRemembered('ExplorerPanel.showHidden', false)
   const [revision, setRevision] = useState(0)
   const path = directory ?? shortcuts?.home ?? (error ? '~' : null)
 

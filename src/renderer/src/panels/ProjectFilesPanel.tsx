@@ -1,3 +1,4 @@
+import { useRemembered } from '../layout'
 import { useCallback, useMemo, useState } from 'react'
 import type { FsEntry } from '../../../shared/protocol'
 import { useWorkbench } from '../stores/workbench'
@@ -38,7 +39,7 @@ export function ProjectFilesPanel() {
   const ptyId = useWorkbench((s) => s.activePtyId)
   const cwd = useWorkbench((s) => s.tabs.find((tab) => tab.ptyId === s.activePtyId)?.cwd ?? null)
   const [revision, setRevision] = useState(0)
-  const [filter, setFilter] = useState('')
+  const [filter, setFilter] = useRemembered('ProjectFilesPanel.filter', '')
   if (!ptyId) {
     return <p className="px-3 py-4 text-xs leading-relaxed text-muted">打开或新建一个 Pi 会话后，这里将自动显示当前项目文件</p>
   }
@@ -62,7 +63,7 @@ export function ProjectFilesPanel() {
           </button>
         </div>
       </div>
-      <ProjectTree key={JSON.stringify([ptyId, cwd, revision])} ptyId={ptyId} filter={filter} />
+      {cwd && <ProjectTree key={JSON.stringify([ptyId, cwd, revision])} ptyId={ptyId} filter={filter} />}
     </div>
   )
 }

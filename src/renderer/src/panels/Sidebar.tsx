@@ -1,3 +1,4 @@
+import { recall, remember } from '../layout'
 import { useEffect, useMemo, useState } from 'react'
 import { useWorkbench } from '../stores/workbench'
 import { dateTooltip, Icon, relativeTime, shortPath, StatusDot } from './presentation'
@@ -12,7 +13,8 @@ export function Sidebar() {
   const loading = useWorkbench((s) => s.loadingSessions)
   const nextCursor = useWorkbench((s) => s.nextCursor)
   const { setFilter, refreshSessions, loadMoreSessions, openSession, openNew, openNewFromDialog } = useWorkbench.getState()
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(recall<string[]>('collapsed', [])))
+  useEffect(() => remember('collapsed', [...collapsed]), [collapsed])
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000)

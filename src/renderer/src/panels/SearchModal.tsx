@@ -1,3 +1,4 @@
+import { useRemembered } from '../layout'
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { SearchScope, SearchTimeRange, SessionSearchHit, SessionSearchResult } from '../../../shared/protocol'
 import { useWorkbench } from '../stores/workbench'
@@ -30,10 +31,10 @@ function highlightedSnippet({ snippet, highlights }: SessionSearchHit): ReactNod
 export function SearchModal() {
   const groups = useWorkbench((s) => s.groups)
   const { openSession, setSearchOpen } = useWorkbench.getState()
-  const [query, setQuery] = useState('')
-  const [scope, setScope] = useState<SearchScope>('all')
-  const [timeRange, setTimeRange] = useState<SearchTimeRange>('all')
-  const [project, setProject] = useState('')
+  const [query, setQuery] = useRemembered('SearchModal.query', '')
+  const [scope, setScope] = useRemembered<SearchScope>('SearchModal.scope', 'all')
+  const [timeRange, setTimeRange] = useRemembered<SearchTimeRange>('SearchModal.timeRange', 'all')
+  const [project, setProject] = useRemembered('SearchModal.project', '')
   const projectKey = groups.some((group) => group.projectKey === project) ? project : undefined
   const [search, setSearch] = useState<SearchState>({ kind: 'pending' })
   const [selected, setSelected] = useState(-1)
