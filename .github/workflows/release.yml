@@ -13,8 +13,9 @@ jobs:
     name: Build (${{ matrix.os }}, ${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     permissions:
-      contents: read
+      contents: write
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: macos-latest
@@ -50,22 +51,6 @@ jobs:
       - name: Package ZIP
         run: pnpm run ${{ matrix.dist }}
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/*.zip
-          if-no-files-found: error
-
-  release:
-    name: Publish GitHub Release
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: release-*
-          path: dist
-          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
