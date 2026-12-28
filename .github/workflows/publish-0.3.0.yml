@@ -1,0 +1,86 @@
+name: Publish v0.3.0
+on:
+  push:
+    branches: ['release/build-v0.3.0']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+            dist: dist:mac
+          - os: windows-latest
+            arch: x64
+            dist: dist:win
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 68398f9e1288de72ba6e1c3c482f3f66e2d457a4
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+      - run: npm install --global pnpm@11.7.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Test lifecycle, sorting and native shutdown
+        run: pnpm test
+        timeout-minutes: 3
+      - run: pnpm exec electron-rebuild -f -o better-sqlite3
+      - name: Make node-pty helper executable
+        if: runner.os == 'macOS'
+        run: chmod +x node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
+      - name: Package ZIP
+        run: pnpm run ${{ matrix.dist }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Check archives and publish both builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s dist/Pi-Workbench-0.3.0-win-x64.zip
+          test -s dist/Pi-Workbench-0.3.0-mac-arm64.zip
+          for file in dist/*.zip; do unzip -tq "$file"; done
+          gh release create v0.3.0 dist/*.zip --repo "$GITHUB_REPOSITORY" \
+            --target 68398f9e1288de72ba6e1c3c482f3f66e2d457a4 --title 'Pi Workbench v0.3.0' --notes-file - <<'NOTES'
+          ### 更新内容
+
+          - 界面崩溃后自动重连原终端，保留运行中的 Pi 会话、终端画面和最多 2,000 行回滚记录。恢复标签、面板、搜索条件及文件预览。此功能需要主进程仍在运行。
+          - 改进 Windows 拼音预编辑和候选框定位，修复长输入导致终端水平移动的问题。
+          - 选中文字后可用 Ctrl+C、Ctrl+Shift+C、⌘C、右键或「复制」按钮。没有选区时 Ctrl+C 仍交给终端。
+          - 左栏可分别设置项目和会话的排序方式，并保存偏好。
+          - 新增 Pi Workbench 应用图标。
+
+          ### 下载与使用
+
+          请先安装 Pi CLI。下载对应平台的 ZIP，完整解压后启动。Windows x64 版未签名，macOS Apple Silicon 版未公证。更新前请先保存工作，主动退出应用会结束终端任务。
+          NOTES
