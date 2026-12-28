@@ -183,7 +183,8 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     if (existing) return existing.state
     const args = ['-e', launch.bridgePath]
     if (reservation) args.push('--session', reservation.path)
-    const command = await resolvePtyLaunch(launch.piPath, args, launch.env, this.options.settings.get().settings)
+    const settings = this.options.settings.get().settings
+    const command = await resolvePtyLaunch(launch.piPath, args, launch.env, settings)
     if (this.disposal) throw new Error('Terminal manager is closed')
     // Check again after resolving the executable. The reservation and spawn below are synchronous.
     const concurrent = reservation && this.reservedTab(reservation)
@@ -198,6 +199,7 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     }
     this.tabs.set(ptyId, tab)
     try {
+      const started = performance.now()
       const terminal = spawn(command.file, command.args, {
         cwd, cols: 80, rows: 24, name: 'xterm-256color',
         env: { ...command.env, TERM: 'xterm-256color', PI_WORKBENCH_PTY_ID: ptyId, PI_WORKBENCH_SIGNAL_FILE: signal },
@@ -205,6 +207,11 @@ export class PtyManager extends EventEmitter<PtyEvents> {
       tab.terminal = terminal
       tab.subscriptions.push(terminal.onData((data) => this.queueOutput(tab, data)), terminal.onExit((event) => {
         tab.exit = { ptyId, exitCode: event.exitCode, signal: event.signal }
+        const elapsed = Math.round(performance.now() - started)
+        if (process.platform === 'win32' && !tab.discard && (event.exitCode !== 0 || elapsed < 10000)) {
+          const mode = settings.terminal.mode === 'direct' ? 'Direct' : settings.terminal.shell
+          tab.exit.notice = `进程已退出 · 代码 ${event.exitCode} · ${mode} · ${command.runtime} · ${elapsed} ms`
+        }
         void this.beginClose(tab, false)
       }))
     } catch {

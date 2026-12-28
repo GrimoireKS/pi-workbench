@@ -11,7 +11,7 @@ const proxyUrlVar = 'PI_WORKBENCH_PROXY_URL'
 const noProxyVar = 'PI_WORKBENCH_NO_PROXY'
 
 type Proxy = WorkbenchSettings['proxy']
-type Launch = { file: string; args: string[] | string; env: NodeJS.ProcessEnv }
+type Launch = { runtime: string; file: string; args: string[] | string; env: NodeJS.ProcessEnv }
 
 function envValue(env: Readonly<NodeJS.ProcessEnv>, name: string): string | undefined {
   return env[name] ?? env[Object.keys(env).find((key) => key.toUpperCase() === name.toUpperCase()) ?? name]
@@ -113,13 +113,18 @@ export async function resolvePtyLaunch(
   const { terminal, proxy } = settings
   const env = proxyEnvironment(baseEnv, proxy, windows)
   const npmCli = windows && /\.js$/i.test(piPath)
-  const file = npmCli ? process.execPath : piPath
+  // Resolve Node independently of the shell. Do not search the project's cwd.
+  const node = npmCli ? await findExecutable([
+    ...inWindowsPath(env, 'node.exe'), ...inProgramFiles(env, 'nodejs\\node.exe'),
+  ]) : undefined
+  const file = npmCli ? node ?? process.execPath : piPath
+  const runtime = !npmCli ? 'Pi' : node ? 'Node.js' : 'Electron (Node mode)'
   const piArgs = npmCli ? [piPath, ...args] : args
   if (npmCli) {
     removeEnv(env, ['ELECTRON_RUN_AS_NODE'], true)
-    env.ELECTRON_RUN_AS_NODE = '1'
+    if (!node) env.ELECTRON_RUN_AS_NODE = '1'
   }
-  if (terminal.mode === 'direct') return { file, args: piArgs, env }
+  if (terminal.mode === 'direct') return { runtime, file, args: piArgs, env }
 
   let shell: string | undefined
   let style: 'cmd' | 'powershell' | 'posix' = 'posix'
@@ -154,7 +159,7 @@ export async function resolvePtyLaunch(
       break
   }
   if (!shell) throw new Error('Configured Shell executable was not found')
-  if (style !== 'posix') return { file: shell, args: windowsShellArgs(style, [file, ...piArgs], env, proxy), env }
+  if (style !== 'posix') return { runtime, file: shell, args: windowsShellArgs(style, [file, ...piArgs], env, proxy), env }
 
   if (windows) {
     // Git Bash uses slash-separated executable paths; let the native Pi process receive the original argv.
@@ -162,7 +167,7 @@ export async function resolvePtyLaunch(
     env.MSYS2_ARG_CONV_EXCL = '*'
   }
   return {
-    file: shell, env,
+    runtime, file: shell, env,
     args: [terminal.shell === 'zsh' ? '-ilc' : '-lc', shellProxy(env, proxy, windows, false) + 'exec "$@"',
       '_', windows ? file.replaceAll('\\', '/') : file, ...piArgs],
   }

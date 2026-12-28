@@ -248,9 +248,14 @@ export const useWorkbench = create<State>((set, get) => {
           scheduleRefresh(current)
         }),
         api.pty.onState((state) => { if (valid() && !current.exited.has(state.ptyId)) updateTab(state) }),
-        api.pty.onExit(({ ptyId, exitCode }) => {
+        api.pty.onExit(({ ptyId, exitCode, notice }) => {
           if (!valid()) return
           current.exited.add(ptyId)
+          if (notice && !current.closing.has(ptyId)) {
+            // Keep xterm mounted for scrollback, but release session ownership immediately.
+            updateTab({ ptyId, sessionKey: null, sessionId: null, cwd: null, turnStatus: null, exitNotice: notice })
+            return
+          }
           removeTab(ptyId)
           if (exitCode !== 0 && !current.closing.has(ptyId)) fail(`终端已退出（代码 ${exitCode}）。`)
         }),
@@ -318,6 +323,7 @@ export const useWorkbench = create<State>((set, get) => {
     async closeTab(ptyId) {
       const current = connection
       if (!current || current.closing.has(ptyId)) return
+      if (current.exited.has(ptyId)) { removeTab(ptyId); return }
       current.closing.add(ptyId)
       try {
         await current.api.pty.close({ ptyId })

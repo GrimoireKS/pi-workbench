@@ -114,7 +114,8 @@ export function getLoginEnvironment(): Promise<LoginEnvironment> {
     let env = fallback
     let source: LoginEnvironment['source'] = 'fallback'
     if (process.platform === 'win32') {
-      const path = process.env.PATH
+      const path = process.env.PATH?.split(delimiter)
+        .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1')).join(delimiter)
       let piPath = await findPi(path)
       if (!piPath) {
         // npm global installs use a .cmd shim. Launch its JS entry directly without a shell.

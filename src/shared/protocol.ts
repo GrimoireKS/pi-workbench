@@ -34,6 +34,7 @@ export interface ProjectGroup {
 }
 
 export interface PtyTabState {
+  exitNotice?: string
   ptyId: string
   sessionKey: string | null
   sessionId: string | null
@@ -105,7 +106,7 @@ export interface SessionSearchHit {
 }
 export interface SessionSearchResult { hits: SessionSearchHit[]; total: number; query: string }
 export interface PtyOutput { ptyId: string; data: string }
-export interface PtyExit { ptyId: string; exitCode: number; signal?: number }
+export interface PtyExit { notice?: string; ptyId: string; exitCode: number; signal?: number }
 
 export interface WorkbenchApi {
   getStatus(): Promise<WorkbenchStatus>

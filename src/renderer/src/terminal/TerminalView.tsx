@@ -64,6 +64,7 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
       term.write(data, () => { finishWrite = undefined; done() })
     }))
     const input = term.onData((data) => {
+      if (useWorkbench.getState().tabs.find((tab) => tab.ptyId === ptyId)?.exitNotice) return
       // Bound each IPC message, including large pastes, without splitting surrogate pairs.
       for (let start = 0; start < data.length;) {
         let end = Math.min(data.length, start + 64 * 1024)

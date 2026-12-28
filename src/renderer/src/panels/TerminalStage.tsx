@@ -15,6 +15,7 @@ export function TerminalStage({ toggleRightPanel, notice }: { toggleRightPanel()
   const canLaunch = useWorkbench((s) => !!(s.status?.piAvailable && s.status.bridgeAvailable))
   const tabs = useWorkbench((s) => s.tabs)
   const activePtyId = useWorkbench((s) => s.activePtyId)
+  const exitNotice = tabs.find((tab) => tab.ptyId === activePtyId)?.exitNotice
   const focusRequest = useWorkbench((s) => s.focusRequest)
   const titles = useWorkbench((s) => s.sessionTitles)
   const launchLabels = useWorkbench((s) => s.launchLabels)
@@ -51,7 +52,7 @@ export function TerminalStage({ toggleRightPanel, notice }: { toggleRightPanel()
                       setActiveTab(ptyId)
                     }}>
                     <StatusDot status={tab.turnStatus} />
-                    <span className="truncate">{title}</span>
+                    <span className="truncate">{tab.exitNotice && '[已退出] '}{title}</span>
                   </button>
                   <button type="button" aria-label={`关闭 ${title}`} title="关闭终端标签页"
                     onClick={() => void closeTab(tab.ptyId)} className="quiet-button mr-1 size-6 shrink-0">
@@ -69,6 +70,9 @@ export function TerminalStage({ toggleRightPanel, notice }: { toggleRightPanel()
         </button>
       </header>
       {notice}
+      {exitNotice && <div role="status" className="bg-raised px-3 py-2 text-xs text-ink">
+        {exitNotice}　终端输出已保留，可关闭此标签页或从左侧重新打开会话。
+      </div>}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {tabs.length === 0 && (
           <div className="terminal-empty absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
