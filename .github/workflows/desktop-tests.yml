@@ -1,0 +1,56 @@
+name: Desktop tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Test (${{ matrix.os }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+          - os: windows-latest
+            arch: x64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+      - name: Install pnpm
+        run: npm install --global pnpm@11.7.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check types
+        run: pnpm typecheck
+      - name: Test lifecycle and native processes
+        run: pnpm test
+      - name: Prepare Electron database module
+        run: pnpm exec electron-rebuild -f -o better-sqlite3
+      - name: Prepare macOS PTY helper
+        if: runner.os == 'macOS'
+        run: chmod +x node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
+      - name: Test desktop interactions and renderer recovery
+        env:
+          TEST_INPUT: '1'
+          CRASH_CYCLES: '4'
+        run: pnpm run test:recovery
