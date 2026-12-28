@@ -281,3 +281,7 @@
   .hljs-number, .hljs-literal, .hljs-variable, .hljs-symbol, .hljs-type { color: var(--wb-warning); }
   .hljs-deletion, .hljs-attribute, .hljs-tag { color: var(--wb-danger); }
 }
+
+[data-reading="true"], .source-line.linked-line { background: var(--wb-selected); color: var(--wb-accent); }
+.markdown-preview .katex-display { overflow-x: auto; overflow-y: hidden; padding-block: 0.25em; }
+.markdown-preview pre:has(.katex-display) { background: transparent; border: none; padding: 0; }

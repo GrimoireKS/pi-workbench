@@ -2,7 +2,11 @@ import { isListOrder } from '../shared/sorting'
 import type { Recovery } from './recovery'
 import { confirmClose } from './close-confirmation'
 import { diagnosticsFile, flushDiagnostics, record } from './diagnostics'
-import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { resolveLink } from './explorer/link'
+import { createBrowser } from './browser'
+import { createSampler } from './machine'
+import { validate } from './settings/store'
+import { clipboard, Menu, dialog, ipcMain, shell, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { IPC, type PtyExit, type PtyTabState, type WorkbenchStatus } from '../shared/protocol'
 import type { ExplorerService } from './explorer/service'
 import type { PtyManager } from './pty/manager'
@@ -107,6 +111,66 @@ export function registerIpc({ window, rendererUrl, status, settings, sessions, p
     try { contents.send(channel, ...args) } catch { /* The renderer may have gone away. */ }
   }
 
+  const browser = createBrowser(window)
+  const sampler = createSampler(pty)
+  cleanup.push(browser.dispose, sampler.dispose)
+  invoke(IPC.browser, args => {
+    const { action } = fields(args, ['action'], ['url', 'x', 'y', 'width', 'height'])
+    if (action === 'bounds') {
+      const { x, y, width, height } = fields(args, ['action', 'x', 'y', 'width', 'height'])
+      return browser.run({ action, x: integer(x, 0), y: integer(y, 0), width: integer(width, 0, 32768), height: integer(height, 0, 32768) })
+    }
+    if (action === 'go') return browser.run({ action, url: text(fields(args, ['action', 'url']).url, 4096) })
+    if (action === 'back' || action === 'forward' || action === 'reload' || action === 'hide' || action === 'state' || action === 'stop') {
+      return browser.run({ action })
+    }
+    invalid()
+  })
+  invoke(IPC.machine, args => {
+    if (args.length) invalid()
+    return sampler.sample()
+  })
+  invoke(IPC.link, args => {
+    const { ptyId, target } = fields(args, ['ptyId', 'target'])
+    const cwd = pty.getCwd(terminalId(ptyId))
+    if (!cwd) invalid()
+    return resolveLink(cwd, explorerPath(target))
+  })
+  invoke(IPC.openShell, async args => {
+    const { path, shell } = fields(args, ['path', 'shell'])
+    const current = settings.get().settings
+    const { terminal } = validate({ ...current, terminal: { ...current.terminal, mode: 'shell', shell } }, process.platform)
+    const cwd = await explorer.resolveDirectoryForSession(explorerPath(path))
+    if (!canSend()) invalid()
+    return pty.openShell(cwd, terminal.shell)
+  })
+  invoke(IPC.history, args => {
+    const { sessionKey, branch, query, page } = fields(args, ['sessionKey', 'branch', 'query', 'page'])
+    return sessions.history({ sessionKey: keyOf(sessionKey, 'session'), branch: text(branch, 256, 0),
+      query: text(query, 200, 0), page: integer(page, -1) })
+  })
+  invoke(IPC.menu, async args => {
+    const key = text(fields(args, ['key']).key, 80)
+    const session = key.startsWith('session:') ? await sessions.resolveSession(keyOf(key, 'session')) : null
+    const project = session ?? await sessions.resolveProject(keyOf(key, 'project'))
+    if (!project || !canSend()) invalid()
+    const items = session ? [['浏览会话', 'browse'], ['恢复会话', 'resume'], ['定位 Pi 会话文件', 'reveal'],
+      ['复制会话路径', 'path'], ['复制会话 ID', 'id']] : [['进入项目', 'project'], ['新建会话', 'new']]
+    items.push(['打开项目文件夹', 'directory'], ['复制项目路径', 'cwd'], ['在右栏打开终端', 'shell'])
+    const choice = await new Promise<string>(resolve => {
+      const menu = Menu.buildFromTemplate(items.map(([label, value]) => ({ label, click: () => resolve(value) })))
+      menu.popup({ window, callback: () => setImmediate(() => resolve('')) })
+    })
+    if (!canSend()) return ''
+    if (choice === 'directory') {
+      const cwd = await explorer.resolveDirectoryForSession(project.cwd)
+      if (await shell.openPath(cwd)) throw new Error('Cannot open project')
+    } else if (choice === 'cwd') clipboard.writeText(project.cwd)
+    else if (session && choice === 'reveal') shell.showItemInFolder(await pty.validSessionPath(session.path))
+    else if (session && choice === 'path') clipboard.writeText(session.path)
+    else if (session && choice === 'id') clipboard.writeText(session.sessionId)
+    return choice
+  })
   invoke(IPC.recover, args => {
     if (args.length) invalid()
     return { layout: recovery.layout, safe: recovery.safe }

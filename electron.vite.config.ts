@@ -11,6 +11,7 @@ export default defineConfig({
       rolldownOptions: {
         input: {
           index: fromRoot('src/main/index.ts'),
+          metrics: fromRoot('src/main/metrics-worker.ts'),
           worker: fromRoot('src/main/sessions/worker.ts'),
           // Keep these importable without starting the app for the M0 checks.
           env: fromRoot('src/main/env.ts'),

@@ -1,4 +1,7 @@
-import { memo, useEffect, useState } from 'react'
+import remarkMath from 'remark-math'
+import katex from 'katex'
+import 'katex/dist/katex.min.css'
+import { memo, useEffect, useRef, useState } from 'react'
 import remarkGfm from 'remark-gfm'
 import { useRemembered } from '../layout'
 import { CodePreview } from './CodePreview'
@@ -16,10 +19,25 @@ function externalUrl(href: string | undefined): string | undefined {
   if (url && (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password && url.href.length <= 2048) return url.href
 }
 
+function Formula({ source, block }: { source: string; block: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!ref.current) return
+    try {
+      katex.render(source, ref.current, { displayMode: block, throwOnError: false, trust: false,
+        maxSize: 20, maxExpand: 500, strict: 'ignore' })
+    } catch { ref.current.textContent = source }
+  }, [source, block])
+  return <span ref={ref} />
+}
+
 const markdownComponents: Components = {
   input({ checked }) { return <input type="checkbox" checked={!!checked} disabled /> },
   code({ className, children }) {
     const language = /(?:^|\s)language-([\w+#.-]+)/.exec(className ?? '')?.[1]
+    if (language === 'math' && typeof children === 'string' && children.length <= 16000) {
+      return <Formula source={children} block={!className?.includes('math-inline')} />
+    }
     return language && typeof children === 'string'
       ? <CodePreview content={children} language={language.toLowerCase()} />
       : <code>{children}</code>
@@ -40,7 +58,7 @@ const markdownComponents: Components = {
   },
 }
 
-const MarkdownPreview = memo(function MarkdownPreview({ content }: { content: string }) {
+export const MarkdownPreview = memo(function MarkdownPreview({ content }: { content: string }) {
   return (
     <div tabIndex={0} aria-label="Markdown 渲染预览" className="min-h-0 flex-1 overflow-auto">
       <article className="markdown-preview mx-auto max-w-4xl space-y-3 px-5 py-4 text-sm leading-relaxed wrap-anywhere
@@ -50,7 +68,7 @@ const MarkdownPreview = memo(function MarkdownPreview({ content }: { content: st
         [&_hr]:border-line [&_code]:rounded [&_code]:bg-raised [&_code]:px-1 [&_code]:font-mono
         [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-line [&_pre]:bg-card [&_pre]:p-3
         [&_pre]:text-xs [&_pre>code]:bg-transparent [&_pre>code]:p-0">
-        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml allowedElements={markdownElements} components={markdownComponents}>{content}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} skipHtml allowedElements={markdownElements} components={markdownComponents}>{content}</ReactMarkdown>
       </article>
     </div>
   )
@@ -85,6 +103,16 @@ export function FilePreviewView({ fileTab }: { fileTab: FileTab }) {
   }, [path, revision])
 
   const file = result?.status === 'ok' ? result : null
+  useEffect(() => {
+    if (fileTab.line) setMode('source')
+  }, [fileTab])
+  useEffect(() => {
+    if (!fileTab.line || !file || (isMarkdown && mode !== 'source')) return
+    const row = document.querySelector(`#file-preview [data-line="${fileTab.line}"]`)
+    row?.classList.add('linked-line')
+    row?.scrollIntoView({ block: 'center' })
+    return () => row?.classList.remove('linked-line')
+  }, [file, fileTab, mode, isMarkdown])
   const size = result && 'size' in result ? result.size : null
   async function copyAll(): Promise<void> {
     if (!file || file.truncated) return
@@ -101,7 +129,7 @@ export function FilePreviewView({ fileTab }: { fileTab: FileTab }) {
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface px-3 py-2 text-xs">
         <div title={path} className="flex min-w-0 flex-[1_1_10rem] items-center gap-1.5">
           <Icon name="file" className="size-3.5 text-muted" />
-          <span className="truncate font-medium">{path}</span>
+          <span className="truncate font-medium">{path}{fileTab.line && `:${fileTab.line}${fileTab.column ? ":" + fileTab.column : ""}`}</span>
         </div>
         {size !== null && <span title={`${size} 字节`} className="shrink-0 text-muted tabular-nums">{formatSize(size)}</span>}
         {isMarkdown && (

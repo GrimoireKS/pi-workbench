@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { useWorkbench } from '../stores/workbench'
+import { SessionReader } from './SessionReader'
 import { TerminalView } from '../terminal/TerminalView'
 import { Icon, shortPath, StatusDot } from './presentation'
 
@@ -13,8 +14,10 @@ function tabTarget(event: KeyboardEvent<HTMLButtonElement>, index: number, count
 
 export function TerminalStage({ toggleRightPanel, notice }: { toggleRightPanel(): void; notice?: ReactNode }) {
   const canLaunch = useWorkbench((s) => !!(s.status?.piAvailable && s.status.bridgeAvailable))
-  const tabs = useWorkbench((s) => s.tabs)
-  const activePtyId = useWorkbench((s) => s.activePtyId)
+  const tabs = useWorkbench((s) => s.tabs).filter(tab => !tab.shell)
+  const reader = useWorkbench(s => s.reader)
+  const reading = useWorkbench(s => s.reading) && !!reader
+  const activePtyId = useWorkbench((s) => reading ? null : s.activePtyId)
   const exitNotice = tabs.find((tab) => tab.ptyId === activePtyId)?.exitNotice
   const focusRequest = useWorkbench((s) => s.focusRequest)
   const titles = useWorkbench((s) => s.sessionTitles)
@@ -29,6 +32,14 @@ export function TerminalStage({ toggleRightPanel, notice }: { toggleRightPanel()
   return (
     <main aria-label="Pi 工作区" className="flex h-full min-w-0 flex-col bg-stage">
       <header className="titlebar app-drag h-10 justify-between gap-2 px-2">
+        {reader && <div className="app-no-drag flex min-w-0 max-w-[45%] items-center rounded-md text-xs" data-reading={reading}>
+          <button className="truncate px-2 py-1.5" aria-pressed={reading} onClick={() => useWorkbench.getState().browse(reader, true)}>
+            浏览 · {reader.title || reader.summary || '会话'}
+          </button>
+          <button className="quiet-button size-6 shrink-0" aria-label="关闭浏览" onClick={() => useWorkbench.setState({ reader: null, reading: false, directory: null })}>
+            <Icon name="close" />
+          </button>
+        </div>}
         {tabs.length > 0 ? (
           <div role="tablist" aria-label="终端标签页"
             className="terminal-tabs app-no-drag flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain p-1">
@@ -62,7 +73,7 @@ export function TerminalStage({ toggleRightPanel, notice }: { toggleRightPanel()
               )
             })}
           </div>
-        ) : <span className="px-1 text-xs font-medium text-muted">终端</span>}
+        ) : !reader && <span className="px-1 text-xs font-medium text-muted">终端</span>}
         <button type="button" aria-controls="right-inspector" aria-expanded={rightPanelOpen} onClick={toggleRightPanel}
           title={rightPanelOpen ? '收起右栏' : '展开右栏'}
           className={`quiet-button app-no-drag h-7 shrink-0 gap-1.5 px-2 text-[11px] ${rightPanelOpen ? 'bg-raised text-ink' : ''}`}>
@@ -74,7 +85,8 @@ export function TerminalStage({ toggleRightPanel, notice }: { toggleRightPanel()
         {exitNotice}　终端输出已保留，可关闭此标签页或从左侧重新打开会话。
       </div>}
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        {tabs.length === 0 && (
+        {reading && <SessionReader key={reader.sessionKey} session={reader} />}
+        {!reading && tabs.length === 0 && (
           <div className="terminal-empty absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
             <div className="mb-4 grid size-12 place-items-center rounded-xl border border-line bg-card text-accent shadow-(--wb-shadow)">
               <Icon name="terminal" className="size-6" />

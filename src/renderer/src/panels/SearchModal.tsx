@@ -30,7 +30,7 @@ function highlightedSnippet({ snippet, highlights }: SessionSearchHit): ReactNod
 
 export function SearchModal() {
   const groups = useWorkbench((s) => s.projects)
-  const { openSession, setSearchOpen } = useWorkbench.getState()
+  const { browse, setSearchOpen } = useWorkbench.getState()
   const [query, setQuery] = useRemembered('SearchModal.query', '')
   const [scope, setScope] = useRemembered<SearchScope>('SearchModal.scope', 'all')
   const [timeRange, setTimeRange] = useRemembered<SearchTimeRange>('SearchModal.timeRange', 'all')
@@ -61,7 +61,7 @@ export function SearchModal() {
         const result = await window.workbench.sessions.search({ query, scope, projectKey, timeRange, limit: 40 })
         if (request !== requestId.current) return
         setSearch({ kind: 'ready', result })
-        setSelected(result.hits.findIndex((hit) => hit.session.cwdExists))
+        setSelected(result.hits.length ? 0 : -1)
       } catch {
         if (request === requestId.current) setSearch({ kind: 'error' })
       }
@@ -81,9 +81,9 @@ export function SearchModal() {
   const optionId = (index: number) => `${id}-hit-${index}`
 
   function openHit(hit: SessionSearchHit | undefined) {
-    if (!hit?.session.cwdExists) return
+    if (!hit) return
     close()
-    void openSession(hit.session)
+    browse(hit.session)
   }
 
   function handleSearchKeys(event: KeyboardEvent<HTMLInputElement>) {
@@ -96,11 +96,8 @@ export function SearchModal() {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
     const step = event.key === 'ArrowDown' ? 1 : -1
-    for (let next = selected + step; next >= 0 && next < hits.length; next += step) {
-      if (!hits[next].session.cwdExists) continue
-      setSelected(next)
-      break
-    }
+    const next = selected + step
+    if (next >= 0 && next < hits.length) setSelected(next)
   }
 
   return (
@@ -148,7 +145,7 @@ export function SearchModal() {
               const title = session.title || session.summary || '无标题会话'
               return (
                 <li key={session.sessionKey} id={optionId(index)} role="option" aria-selected={index === selected}
-                  aria-disabled={!session.cwdExists} ref={index === selected ? selectedRef : undefined}
+                  ref={index === selected ? selectedRef : undefined}
                   className="search-result" onClick={() => openHit(hit)}>
                   <div className="flex min-w-0 items-center gap-2">
                     <span title={session.cwd} className="max-w-32 shrink-0 truncate rounded-md border border-line bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted">

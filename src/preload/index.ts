@@ -24,6 +24,10 @@ async function deliverOutput(_event: IpcRendererEvent, { ptyId, seq, data, snaps
 }
 
 const workbench: WorkbenchApi = {
+  browser: request => ipcRenderer.invoke(IPC.browser, request),
+  link: request => ipcRenderer.invoke(IPC.link, request),
+  menu: request => ipcRenderer.invoke(IPC.menu, request),
+  machine: () => ipcRenderer.invoke(IPC.machine),
   recover: () => ipcRenderer.invoke(IPC.recover),
   saveLayout: layout => ipcRenderer.send(IPC.saveLayout, layout),
   showDiagnostics: () => ipcRenderer.invoke(IPC.showDiagnostics),
@@ -33,11 +37,13 @@ const workbench: WorkbenchApi = {
     save: (settings) => ipcRenderer.invoke(IPC.settingsSave, settings),
   },
   sessions: {
+    history: request => ipcRenderer.invoke(IPC.history, request),
     list: (request) => ipcRenderer.invoke(IPC.sessionList, request),
     search: (request) => ipcRenderer.invoke(IPC.sessionSearch, request),
     onChange: (listener) => subscribe<void>(IPC.sessionChange, listener),
   },
   pty: {
+    openShell: request => ipcRenderer.invoke(IPC.openShell, request),
     list: () => ipcRenderer.invoke(IPC.ptyList),
     openSession: (request) => ipcRenderer.invoke(IPC.ptyOpenSession, request),
     openNew: (request) => ipcRenderer.invoke(IPC.ptyOpenNew, request),

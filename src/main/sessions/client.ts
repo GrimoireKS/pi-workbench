@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { Worker } from 'node:worker_threads'
-import type { SessionListRequest, SessionListResult, SessionSearchRequest, SessionSearchResult } from '../../shared/protocol'
+import type { HistoryPage, HistoryRequest, SessionListRequest, SessionListResult, SessionSearchRequest, SessionSearchResult } from '../../shared/protocol'
 import type { ResolvedProject, ResolvedSession, WorkerRequest, WorkerResponse } from './messages'
 
 type Request = WorkerRequest extends infer T ? T extends WorkerRequest ? Omit<T, 'requestId'> : never : never
@@ -71,6 +71,7 @@ export class SessionsClient {
   }
 
   list(request: SessionListRequest): Promise<SessionListResult> { return this.request({ type: 'list', request }) }
+  history(request: HistoryRequest): Promise<HistoryPage> { return this.request({ type: 'history', request }) }
   search(request: SessionSearchRequest): Promise<SessionSearchResult> { return this.request({ type: 'search', request }) }
   resolveSession(key: string): Promise<ResolvedSession | null> { return this.request({ type: 'resolveSession', key }) }
   resolveProject(key: string): Promise<ResolvedProject | null> { return this.request({ type: 'resolveProject', key }) }

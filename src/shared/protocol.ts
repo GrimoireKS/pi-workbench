@@ -36,7 +36,30 @@ export interface ProjectGroup {
   latestMtime: number
 }
 
+export type HistoryRequest = { sessionKey: string; page: number; branch: string; query: string }
+export type HistoryItem = {
+  role: string; text: string; time: string; model: string; tokens: number
+  details: { title: string; body: string }[]
+}
+export type HistoryPage = {
+  items: HistoryItem[]; page: number; pages: number; total: number; skipped: number
+  branches: { id: string; label: string }[]
+}
+export type WebAction = { action: 'back' | 'forward' | 'reload' | 'stop' | 'hide' | 'state' }
+  | { action: 'go'; url: string }
+  | { action: 'bounds'; x: number; y: number; width: number; height: number }
+export type WebState = { url: string; back: boolean; forward: boolean; loading: boolean; error: string }
+export type MachineSnapshot = {
+  cpu: string; load: number; total: number; used: number
+  disks: { mount: string; size: number; used: number }[]
+  cards: { model: string; load?: number; used?: number; total?: number; temperature?: number }[]
+  rx: number; tx: number; appMemory: number; appCPU: number
+  processes: { pid: number; name: string; cpu?: number; memory?: number }[]
+}
+export type LocalTarget = { path: string; name: string; directory: boolean; line?: number; column?: number }
+
 export interface PtyTabState {
+  shell?: ShellPreset
   closeFailed?: boolean
   exitNotice?: string
   ptyId: string
@@ -113,6 +136,10 @@ export interface PtyOutput { ptyId: string; data: string; snapshot?: { cols: num
 export interface PtyExit { ptyId: string; exitCode: number; signal?: number }
 
 export interface WorkbenchApi {
+  browser(request: WebAction): Promise<WebState>
+  machine(): Promise<MachineSnapshot>
+  link(request: { ptyId: string; target: string }): Promise<LocalTarget>
+  menu(request: { key: string }): Promise<string>
   recover(): Promise<{ layout: string; safe: boolean }>
   saveLayout(layout: string): void
   showDiagnostics(): Promise<void>
@@ -122,12 +149,14 @@ export interface WorkbenchApi {
     save(settings: WorkbenchSettings): Promise<WorkbenchSettingsResponse>
   }
   sessions: {
+    history(request: HistoryRequest): Promise<HistoryPage>
     list(request: SessionListRequest): Promise<SessionListResult>
     search(request: SessionSearchRequest): Promise<SessionSearchResult>
     onChange: Subscribe<void>
   }
   pty: {
     list(): Promise<PtyTabState[]>
+    openShell(request: { path: string; shell: ShellPreset }): Promise<PtyTabState>
     openSession(request: { sessionKey: string }): Promise<PtyTabState>
     openNew(request: { projectKey: string }): Promise<PtyTabState>
     pickAndOpenNew(): Promise<PtyTabState | null>
@@ -155,6 +184,12 @@ export interface WorkbenchApi {
 }
 
 export const IPC = {
+  browser: 'workbench:browser',
+  machine: 'workbench:machine',
+  link: 'workbench:link',
+  menu: 'workbench:menu',
+  history: 'workbench:history',
+  openShell: 'workbench:open-shell',
   status: 'workbench:get-status',
   recover: 'workbench:recover',
   saveLayout: 'workbench:layout',

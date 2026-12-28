@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { stopGroup } from './stop'
 import { spawn, type IDisposable, type IPty } from 'node-pty'
-import type { PiBridgeSnapshotV1, PtyExit, PtyTabState } from '../../shared/protocol'
+import type { ShellPreset, PiBridgeSnapshotV1, PtyExit, PtyTabState } from '../../shared/protocol'
 import type { LoginEnvironment } from '../env'
 import { registerReadRoot, resolveWorkingDirectory } from '../fs-boundary'
 import type { SessionsClient } from '../sessions/client'
@@ -11,7 +11,7 @@ import type { ResolvedSession } from '../sessions/messages'
 import { isSessionPath, makeKey } from '../sessions/paths'
 import type { SettingsStore } from '../settings/store'
 import { PtyBridge } from './bridge'
-import { resolvePtyLaunch } from './launch'
+import { interactiveShell, resolvePtyLaunch } from './launch'
 import { TerminalScreen, type PtyOutputBatch } from './screen'
 
 const MAX_TABS = 32
@@ -106,7 +106,19 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     return resolveWorkingDirectory(cwd).catch(() => { throw new Error('Project working directory is unavailable') })
   }
 
-  private async validSessionPath(candidate: string): Promise<string> {
+  processes() {
+    return [...this.tabs.values()].flatMap(tab => tab.terminal && !tab.exit
+      ? [{ pid: tab.terminal.pid, name: tab.state.shell ?? 'Pi' }] : [])
+  }
+
+  async openShell(directory: string, shell: ShellPreset): Promise<PtyTabState> {
+    const cwd = await this.workingDirectory(directory)
+    if (cwd !== directory) throw new Error('Working directory changed')
+    const { env } = await this.options.environment
+    return this.spawn(cwd, { env, shell })
+  }
+
+  async validSessionPath(candidate: string): Promise<string> {
     const root = await registerReadRoot(this.options.sessionsRoot)
     const path = await root.resolvePath(candidate)
     if (!isSessionPath(root.root, path)) throw new Error('Invalid session path')
@@ -133,15 +145,18 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     return this.openSession(makeKey('session', reservation.path))
   }
 
-  private async spawn(cwd: string, launch: Awaited<ReturnType<PtyManager['launchOptions']>>, reservation?: ResolvedSession): Promise<PtyTabState> {
+  private async spawn(cwd: string, launch: Awaited<ReturnType<PtyManager['launchOptions']>> | { env: Readonly<NodeJS.ProcessEnv>; shell: ShellPreset }, reservation?: ResolvedSession): Promise<PtyTabState> {
     if (this.stopping || this.disposal) throw new Error('Terminal manager is closed')
     const existing = reservation && this.reservedTab(reservation)
     if (existing && reservation) return this.reuse(existing, reservation)
-    const args = ['-e', launch.bridgePath]
+    const args = 'bridgePath' in launch ? ['-e', launch.bridgePath] : []
+    const shell = 'shell' in launch ? launch.shell : undefined
     if (reservation) args.push('--session', reservation.path)
     const settings = this.options.settings.get().settings
-    const mode = settings.terminal.mode === 'direct' ? 'Direct' : settings.terminal.shell
-    const command = await resolvePtyLaunch(launch.piPath, args, launch.env, settings).catch(error => {
+    const mode = shell ?? (settings.terminal.mode === 'direct' ? 'Direct' : settings.terminal.shell)
+    const command = await ('shell' in launch
+      ? interactiveShell(launch.env, { ...settings, terminal: { ...settings.terminal, shell: launch.shell } })
+      : resolvePtyLaunch(launch.piPath, args, launch.env, settings)).catch(error => {
       record('launch-resolution-failed', { mode, reason: failureCode(error) })
       throw error
     })
@@ -151,9 +166,9 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     if (concurrent && reservation) return this.reuse(concurrent, reservation)
     if (this.tabs.size >= MAX_TABS) throw new Error('Too many terminal tabs')
     const ptyId = randomUUID()
-    const signal = this.bridge.allocate(ptyId)
+    const signal = shell ? undefined : this.bridge.allocate(ptyId)
     const tab: Tab = {
-      state: { ptyId, sessionKey: null, sessionId: null, cwd: null, turnStatus: null },
+      state: { ptyId, sessionKey: null, sessionId: null, cwd: shell ? cwd : null, turnStatus: null, ...(shell && { shell }) },
       subscriptions: [], reservation, seq: 0, discard: false, cleaned: false,
       screen: new TerminalScreen(ptyId, {
         output: batch => this.emit('output', batch),
@@ -174,7 +189,7 @@ export class PtyManager extends EventEmitter<PtyEvents> {
       const started = performance.now()
       const terminal = spawn(command.file, command.args, {
         cwd, cols: 80, rows: 24, name: 'xterm-256color',
-        env: { ...command.env, TERM: 'xterm-256color', PI_WORKBENCH_PTY_ID: ptyId, PI_WORKBENCH_SIGNAL_FILE: signal },
+        env: { ...command.env, TERM: 'xterm-256color', ...(signal && { PI_WORKBENCH_PTY_ID: ptyId, PI_WORKBENCH_SIGNAL_FILE: signal }) },
       })
       tab.terminal = terminal
       record('started', { ptyId, pid: terminal.pid, mode, runtime: command.runtime })
@@ -192,10 +207,10 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     } catch (error) {
       record('spawn-failed', { ptyId, mode, runtime: command.runtime, reason: failureCode(error) })
       void this.beginClose(tab, true).catch(() => record('spawn-cleanup-failed', { ptyId }))
-      throw new Error('Could not start the Pi terminal')
+      throw new Error(shell ? 'Could not start Shell' : 'Could not start the Pi terminal')
     }
     if (this.outputReady) tab.screen.connect(true)
-    this.emit('spawn', cwd)
+    if (!shell) this.emit('spawn', cwd)
     return tab.state
   }
 
@@ -227,7 +242,7 @@ export class PtyManager extends EventEmitter<PtyEvents> {
 
   private applySnapshot(snapshot: PiBridgeSnapshotV1): void {
     const tab = this.tabs.get(snapshot.ptyId)
-    if (!tab || tab.seq >= snapshot.seq) return
+    if (!tab || tab.state.shell || tab.seq >= snapshot.seq) return
     if (tab.closing) {
       if (!tab.deferred || tab.deferred.seq < snapshot.seq) tab.deferred = snapshot
       return
@@ -306,9 +321,11 @@ export class PtyManager extends EventEmitter<PtyEvents> {
     }).then(async () => {
       if (discard) this.discardOutput(tab)
       for (const subscription of tab.subscriptions) subscription.dispose()
-      this.bridge.forget(ptyId)
-      this.bind(tab, { ptyId, sessionKey: null, sessionId: null, cwd: null, turnStatus: null })
-      await this.bridge.cleanup(ptyId).catch(() => record('signal-cleanup-failed', { ptyId }))
+      if (!tab.state.shell) {
+        this.bridge.forget(ptyId)
+        this.bind(tab, { ptyId, sessionKey: null, sessionId: null, cwd: null, turnStatus: null })
+        await this.bridge.cleanup(ptyId).catch(() => record('signal-cleanup-failed', { ptyId }))
+      }
       tab.cleaned = true
       this.finish(tab)
       record('closed', { ptyId })

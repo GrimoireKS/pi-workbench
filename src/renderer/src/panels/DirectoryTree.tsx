@@ -57,6 +57,10 @@ function DirectoryRow({ entry, path, depth, source }: { entry: FsEntry; path: st
           <Icon name="folder" className="size-3.5 text-muted" />
           <span className="truncate">{entry.name}</span>
         </button>
+        <button type="button" className="quiet-button project-new size-6 shrink-0" title={`在 ${entry.path} 打开终端`}
+          aria-label={`在 ${entry.name} 打开终端`} onClick={() => void useWorkbench.getState().openShell(entry.path)}>
+          <Icon name="terminal" className="size-3" />
+        </button>
         {source.navigate && (
           <button type="button" className="quiet-button project-new size-6 shrink-0"
             disabled={!source.canLaunch} aria-label={`在 ${entry.name} 新建对话`} title={`在 ${entry.path} 新建对话`}

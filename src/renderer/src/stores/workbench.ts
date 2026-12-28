@@ -1,15 +1,15 @@
 import { isListOrder, type ListOrder } from '../../../shared/sorting'
 import { remember, recall } from '../layout'
 import { create } from 'zustand'
-import type { ProjectGroup, PtyTabState, SessionMeta, SubagentRunDto, SystemShortcuts, WorkbenchApi, WorkbenchStatus } from '../../../shared/protocol'
+import type { ShellPreset, LocalTarget, ProjectGroup, PtyTabState, SessionMeta, SubagentRunDto, SystemShortcuts, WorkbenchApi, WorkbenchStatus } from '../../../shared/protocol'
 import { connectPtyOutput, forgetPtyOutput } from '../terminal/output'
 
 interface LaunchLabel { title: string; cwd: string }
 
 export type WorkbenchTheme = 'dark' | 'watercolor-light'
-export type FileTab = { path: string; name: string }
+export type FileTab = { path: string; name: string; line?: number; column?: number }
 type LeftView = 'sessions' | 'explorer'
-export type RightTab = 'files' | 'subagents'
+export type RightTab = 'files' | 'subagents' | 'browser' | 'machine'
 
 const themeKey = 'pi-workbench.theme.v2'
 
@@ -28,6 +28,17 @@ function getStoredTheme(): WorkbenchTheme {
 }
 
 interface State {
+  reader: SessionMeta | null
+  reading: boolean
+  browse(session: SessionMeta, force?: boolean): void
+  shellOpen: boolean
+  shellId: string | null
+  openShell(path: string, shell?: ShellPreset): Promise<void>
+  webRequest: { url: string } | null
+  directory: string | null
+  reveal: number
+  openLink(ptyId: string, target: string): Promise<void>
+  navigate(url: string): void
   theme: WorkbenchTheme
   status: WorkbenchStatus | null
   projectKey: string | null
@@ -72,7 +83,7 @@ interface State {
   setActiveTab(ptyId: string): void
   setLeftView(view: LeftView): void
   refreshExplorerShortcuts(): Promise<void>
-  openFilePreview(path: string, name: string): void
+  openFilePreview(path: string, name: string, line?: number, column?: number): void
   setActiveFileTab(path: string): void
   closeFileTab(path: string): void
   closeAllFileTabs(): void
@@ -155,7 +166,7 @@ export const useWorkbench = create<State>((set, get) => {
     const { tabs, sessionOwners, activePtyId } = get()
     const index = tabs.findIndex((tab) => tab.ptyId === state.ptyId)
     const next = index < 0 ? [...tabs, state] : tabs.map((tab, i) => i === index ? state : tab)
-    set({ tabs: next, sessionOwners: getOwners(next, sessionOwners), activePtyId: activePtyId ?? state.ptyId })
+    set({ tabs: next, sessionOwners: getOwners(next, sessionOwners), activePtyId: activePtyId ?? (state.shell ? null : state.ptyId) })
   }
 
   function removeTab(ptyId: string): void {
@@ -166,7 +177,7 @@ export const useWorkbench = create<State>((set, get) => {
     const next = tabs.filter((tab) => tab.ptyId !== ptyId)
     const labels = new Map(launchLabels)
     labels.delete(ptyId)
-    const nextPtyId = activePtyId === ptyId ? (next[index] ?? next.at(-1))?.ptyId ?? null : activePtyId
+    const nextPtyId = activePtyId === ptyId ? (next.slice(index).find(t => !t.shell) ?? next.findLast(t => !t.shell))?.ptyId ?? null : activePtyId
     set({ tabs: next, sessionOwners: getOwners(next, sessionOwners), launchLabels: labels, activePtyId: nextPtyId })
   }
 
@@ -207,6 +218,40 @@ export const useWorkbench = create<State>((set, get) => {
   }
 
   return {
+    reader: null, reading: false, shellOpen: false, shellId: null, webRequest: null, directory: null, reveal: 0,
+    browse(session, force = false) {
+      const { tabs, sessionOwners } = get()
+      const existing = sessionOwners.get(session.sessionId) ?? tabs.find(t => t.sessionKey === session.sessionKey)?.ptyId
+      if (existing && !force) { get().setActiveTab(existing); return }
+      if (connection) connection.selection++
+      set({ reader: session, reading: true, directory: null })
+    },
+    async openShell(path, shell) {
+      const current = connection
+      if (!current) return
+      try {
+        if (!shell) {
+          const { settings, platform } = await current.api.settings.get()
+          shell = settings.terminal.mode === 'shell' ? settings.terminal.shell :
+            platform === 'win32' ? 'powershell' : platform === 'darwin' ? 'zsh' : 'bash'
+        }
+        const tab = await current.api.pty.openShell({ path, shell })
+        if (connection !== current || current.exited.has(tab.ptyId)) return
+        if (!get().tabs.some(t => t.ptyId === tab.ptyId)) updateTab(tab)
+        set({ shellId: tab.ptyId, shellOpen: true, reveal: get().reveal + 1 })
+      } catch { set({ errorBanner: '终端启动失败，请检查所选 Shell 是否已安装、工作目录是否可用。' }) }
+    },
+    navigate(url) {
+      set({ webRequest: { url }, rightTab: 'browser', reveal: get().reveal + 1 })
+    },
+    async openLink(ptyId, target) {
+      if (/^https?:\/\//i.test(target)) return get().navigate(target)
+      try {
+        const entry: LocalTarget = await window.workbench.link({ ptyId, target })
+        if (entry.directory) set({ directory: entry.path, rightTab: 'files', reveal: get().reveal + 1 })
+        else get().openFilePreview(entry.path, entry.name, entry.line, entry.column)
+      } catch { set({ errorBanner: '链接不可用。仅可打开项目内的文件、文件夹或 HTTP(S) 网页。' }) }
+    },
     theme: getStoredTheme(),
     status: null,
     projectKey: null,
@@ -283,7 +328,7 @@ export const useWorkbench = create<State>((set, get) => {
         const next = ids.map(id => live.get(id)!)
         const active = !current.selection && selected && live.has(selected) ? selected : get().activePtyId
         set({ tabs: next, sessionOwners: getOwners(next, get().sessionOwners),
-          activePtyId: active && live.has(active) ? active : ids[0] ?? null,
+          activePtyId: active && live.has(active) && !live.get(active)?.shell ? active : next.find(t => !t.shell)?.ptyId ?? null,
           launchLabels: new Map([...get().launchLabels].filter(([id]) => live.has(id))) })
       }, () => fail('无法加载终端列表。'))
       void api.subagents.list().then((subagents) => {
@@ -370,7 +415,7 @@ export const useWorkbench = create<State>((set, get) => {
     setActiveTab(activePtyId) {
       if (!get().tabs.some((tab) => tab.ptyId === activePtyId)) return
       if (connection) connection.selection++
-      set(({ focusRequest }) => ({ activePtyId, focusRequest: focusRequest + 1 }))
+      set(({ focusRequest }) => ({ activePtyId, reading: false, directory: null, focusRequest: focusRequest + 1 }))
     },
     setLeftView(leftView) {
       if (leftView === get().leftView) return
@@ -378,10 +423,12 @@ export const useWorkbench = create<State>((set, get) => {
       if (leftView === 'explorer') void refreshExplorerShortcuts()
     },
     refreshExplorerShortcuts,
-    openFilePreview(path, name) {
+    openFilePreview(path, name, line, column) {
       const { fileTabs, filePreviewRequest } = get()
       set({
-        fileTabs: fileTabs.some((tab) => tab.path === path) ? fileTabs : [...fileTabs, { path, name }],
+        rightTab: 'files',
+        fileTabs: fileTabs.some(tab => tab.path === path) ? fileTabs.map(tab => tab.path === path ? { path, name, line, column } : tab)
+          : [...fileTabs, { path, name, line, column }],
         activeFilePath: path,
         filePreviewRequest: filePreviewRequest + 1,
       })
@@ -408,6 +455,7 @@ export const useWorkbench = create<State>((set, get) => {
 
 export function restoreWorkbench(): void {
   useWorkbench.setState({
+    reader: recall('reader', null), reading: recall('reading', false), shellId: recall('shellId', null), shellOpen: recall('shellOpen', false),
     projectKey: recall<string | null>('projectKey', null), filter: recall('filter', ''), leftView: recall<LeftView>('leftView', 'sessions'),
     rightTab: recall<RightTab>('rightTab', 'files'), rightPanelOpen: recall('rightPanelOpen', true),
     fileTabs: recall<FileTab[]>('fileTabs', []), activeFilePath: recall<string | null>('activeFilePath', null),
@@ -415,7 +463,7 @@ export function restoreWorkbench(): void {
     searchOpen: recall('searchOpen', false),
   })
   useWorkbench.subscribe((state, prev) => {
-    for (const key of ['projectKey', 'filter', 'leftView', 'rightTab', 'rightPanelOpen', 'fileTabs', 'activeFilePath', 'searchOpen'] as const) {
+    for (const key of ['reader', 'reading', 'shellId', 'shellOpen', 'projectKey', 'filter', 'leftView', 'rightTab', 'rightPanelOpen', 'fileTabs', 'activeFilePath', 'searchOpen'] as const) {
       if (state[key] !== prev[key]) remember(key, state[key])
     }
     if (state.activePtyId !== prev.activePtyId) remember('selected', state.activePtyId)

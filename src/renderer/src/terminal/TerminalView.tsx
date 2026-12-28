@@ -1,6 +1,6 @@
 import { safeMode } from '../layout'
 import { FitAddon } from '@xterm/addon-fit'
-import { WebLinksAddon } from '@xterm/addon-web-links'
+import { activateLink, registerLinks } from './links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
@@ -34,13 +34,6 @@ const palettes = {
   },
 } satisfies Record<WorkbenchTheme, ITheme>
 
-function openLink(event: MouseEvent, url: string): void {
-  event.preventDefault()
-  void window.workbench.openExternal({ url }).catch(() => {
-    useWorkbench.getState().setErrorBanner('无法打开此链接。')
-  })
-}
-
 export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusRequest }: Props) {
   const theme = useWorkbench((s) => s.theme)
   const hostRef = useRef<HTMLDivElement>(null)
@@ -70,12 +63,14 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
       cols: 80, rows: 24, scrollback: 2000, cursorBlink: true, macOptionClickForcesSelection: true,
       fontFamily: '"SF Mono", "JetBrains Mono", "Fira Code", Menlo, Monaco, monospace',
       fontSize: 13, lineHeight: 1.35, theme: palettes[useWorkbench.getState().theme],
-      linkHandler: { activate: openLink },
+      linkHandler: { activate: (e, target) => activateLink(ptyId, e, target) },
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
-    term.loadAddon(new WebLinksAddon(openLink))
+    registerLinks(term, ptyId)
     term.open(host)
+    const clear = () => term.clear()
+    host.addEventListener('clear-scrollback', clear)
     const unbindComposition = bindComposition(term)
     const unbindCopy = bindCopy(term, host, copy)
     const selection = term.onSelectionChange(() => {
@@ -126,6 +121,7 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
       disposed = true
       detach()
       clearTimeout(resetCopy.current)
+      host.removeEventListener('clear-scrollback', clear)
       selection.dispose()
       unbindCopy()
       unbindComposition()

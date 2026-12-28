@@ -38,7 +38,7 @@ function parse(line: Buffer | null): Record<string, unknown> | undefined {
 }
 
 // A null line exceeded the budget. Discard its remaining bytes without buffering them.
-async function* lines(file: FileHandle, size: number) {
+export async function* lines(file: FileHandle, size: number) {
   const chunk = Buffer.allocUnsafe(CHUNK_BYTES)
   let parts: Buffer[] = []
   let length = 0
@@ -60,14 +60,14 @@ async function* lines(file: FileHandle, size: number) {
       }
       yield {
         line: length > MAX_LINE_BYTES ? null : parts.length ? Buffer.concat([...parts, part], length) : part,
-        terminated: true,
+        terminated: true, length,
       }
       parts = []
       length = 0
       start = end + 1
     }
   }
-  if (length) yield { line: length > MAX_LINE_BYTES ? null : Buffer.concat(parts, length), terminated: false }
+  if (length) yield { line: length > MAX_LINE_BYTES ? null : Buffer.concat(parts, length), terminated: false, length }
 }
 
 function shortText(text: string, limit: number): string {

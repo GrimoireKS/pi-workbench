@@ -106,29 +106,7 @@ function windowsShellArgs(
     refs.map((ref) => `${ref} = $null; `).join('') + '& $pi @piArgs; exit $LASTEXITCODE']
 }
 
-export async function resolvePtyLaunch(
-  piPath: string, args: string[], baseEnv: Readonly<NodeJS.ProcessEnv>, settings: WorkbenchSettings,
-): Promise<Launch> {
-  const windows = process.platform === 'win32'
-  const { terminal, proxy } = settings
-  const env = proxyEnvironment(baseEnv, proxy, windows)
-  // Give ConPTY a visible Pi caret to track for IME placement. Explicit
-  // Pi settings and user-provided environment values take precedence.
-  if (windows && envValue(env, 'PI_HARDWARE_CURSOR') === undefined) env.PI_HARDWARE_CURSOR = '1'
-  const npmCli = windows && /\.js$/i.test(piPath)
-  // Resolve Node independently of the shell. Do not search the project's cwd.
-  const node = npmCli ? await findExecutable([
-    ...inWindowsPath(env, 'node.exe'), ...inProgramFiles(env, 'nodejs\\node.exe'),
-  ]) : undefined
-  const file = npmCli ? node ?? process.execPath : piPath
-  const runtime = !npmCli ? 'Pi' : node ? 'Node.js' : 'Electron (Node mode)'
-  const piArgs = npmCli ? [piPath, ...args] : args
-  if (npmCli) {
-    removeEnv(env, ['ELECTRON_RUN_AS_NODE'], true)
-    if (!node) env.ELECTRON_RUN_AS_NODE = '1'
-  }
-  if (terminal.mode === 'direct') return { runtime, file, args: piArgs, env }
-
+async function resolveShell(terminal: WorkbenchSettings['terminal'], env: NodeJS.ProcessEnv, windows: boolean) {
   let shell: string | undefined
   let style: 'cmd' | 'powershell' | 'posix' = 'posix'
   switch (terminal.shell) {
@@ -162,6 +140,44 @@ export async function resolvePtyLaunch(
       break
   }
   if (!shell) throw new Error('Configured Shell executable was not found')
+  return { shell, style }
+}
+
+export async function interactiveShell(base: Readonly<NodeJS.ProcessEnv>, settings: WorkbenchSettings): Promise<Launch> {
+  const windows = process.platform === 'win32'
+  const env = proxyEnvironment(base, settings.proxy, windows)
+  removeEnv(env, ['ELECTRON_RUN_AS_NODE', 'PI_WORKBENCH_PTY_ID', 'PI_WORKBENCH_SIGNAL_FILE'], windows)
+  const { shell, style } = await resolveShell(settings.terminal, env, windows)
+  if (settings.terminal.shell === 'git-bash') env.CHERE_INVOKING = '1'
+  return { file: shell, runtime: settings.terminal.shell, env,
+    args: style === 'powershell' ? ['-NoLogo'] : style === 'cmd' ? ['/D'] :
+      settings.terminal.shell === 'custom' ? [] : ['-il'] }
+}
+
+export async function resolvePtyLaunch(
+  piPath: string, args: string[], baseEnv: Readonly<NodeJS.ProcessEnv>, settings: WorkbenchSettings,
+): Promise<Launch> {
+  const windows = process.platform === 'win32'
+  const { terminal, proxy } = settings
+  const env = proxyEnvironment(baseEnv, proxy, windows)
+  // Give ConPTY a visible Pi caret to track for IME placement. Explicit
+  // Pi settings and user-provided environment values take precedence.
+  if (windows && envValue(env, 'PI_HARDWARE_CURSOR') === undefined) env.PI_HARDWARE_CURSOR = '1'
+  const npmCli = windows && /\.js$/i.test(piPath)
+  // Resolve Node independently of the shell. Do not search the project's cwd.
+  const node = npmCli ? await findExecutable([
+    ...inWindowsPath(env, 'node.exe'), ...inProgramFiles(env, 'nodejs\\node.exe'),
+  ]) : undefined
+  const file = npmCli ? node ?? process.execPath : piPath
+  const runtime = !npmCli ? 'Pi' : node ? 'Node.js' : 'Electron (Node mode)'
+  const piArgs = npmCli ? [piPath, ...args] : args
+  if (npmCli) {
+    removeEnv(env, ['ELECTRON_RUN_AS_NODE'], true)
+    if (!node) env.ELECTRON_RUN_AS_NODE = '1'
+  }
+  if (terminal.mode === 'direct') return { runtime, file, args: piArgs, env }
+
+  const { shell, style } = await resolveShell(terminal, env, windows)
   if (style !== 'posix') return { runtime, file: shell, args: windowsShellArgs(style, [file, ...piArgs], env, proxy), env }
 
   if (windows) {

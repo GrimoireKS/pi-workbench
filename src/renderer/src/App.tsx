@@ -28,6 +28,11 @@ export function App() {
   const filePreviewRequest = useWorkbench((s) => s.filePreviewRequest)
   const { initialize, setRightPanelOpen, setErrorBanner, setSearchOpen } = useWorkbench.getState()
   const rightPanelRef = usePanelRef()
+  const reveal = useWorkbench(s => s.reveal)
+  useEffect(() => {
+    const panel = rightPanelRef.current
+    if (reveal && panel?.isCollapsed()) panel.expand()
+  }, [reveal, rightPanelRef])
   const hadPreview = useRef(!!activeFilePath)
   const layout = useRef(recall<Record<string, number> | undefined>('panels', undefined))
 
@@ -95,7 +100,7 @@ export function App() {
           id="right" panelRef={rightPanelRef}
           defaultSize="26%"
           minSize={activeFilePath ? '328px' : '192px'}
-          maxSize={activeFilePath ? '65%' : '40%'}
+          maxSize="65%"
           collapsible
           collapsedSize="0%"
           onResize={(size) => setRightPanelOpen(size.asPercentage > 0)}

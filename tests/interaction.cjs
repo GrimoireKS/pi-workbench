@@ -92,6 +92,12 @@ function seedSessions(tmp) {
         { type: 'session', cwd, id: name + i, timestamp },
         { type: 'session_info', name: name + '-' + String(i).padStart(3, '0') },
       ]
+      if (name === 'Alpha' && i === 0) rows.push(
+        { type: 'message', id: 'a', message: { role: 'user', content: 'read-only $a^2$' } },
+        { type: 'message', id: 'b', parentId: 'a', message: { role: 'assistant', content: 'other-branch' } },
+        { type: 'message', id: 'c', parentId: 'a', message: { role: 'assistant', content: [
+          { type: 'text', text: 'latest-branch' }, { type: 'thinking', thinking: 'example detail' },
+        ] } })
       if (i === 1) rows.push({ type: 'message', message: { role: 'user', content: 'hello' } })
       fs.writeFileSync(file, rows.map(row => JSON.stringify(row)).join('\n') + '\n')
       const time = Date.UTC(name === 'Alpha' ? 2026 : 2025, 0, i + 1) / 1000
@@ -150,6 +156,35 @@ async function checkSidebar(run, poll, tmp) {
   await choose('Alpha')
   await first('Alpha-000')
   assert.equal(await run("document.querySelectorAll('.session-row').length"), 2)
+  const { Menu, shell } = require('electron')
+  const popup = Menu.prototype.popup, showItem = shell.showItemInFolder
+  let revealed
+  try {
+    Menu.prototype.popup = function (options) {
+      assert(this.items.some(item => item.label === '恢复会话'))
+      const item = this.items.find(item => item.label === '定位 Pi 会话文件')
+      item.click({}, undefined, undefined)
+      options.callback()
+    }
+    shell.showItemInFolder = path => { revealed = path }
+    await run(`document.querySelector('.session-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`)
+    await poll(() => revealed, 'session context menu')
+    assert.equal(revealed, require('node:path').join(tmp, 'agent', 'sessions', '--Alpha--', '0.jsonl'))
+    console.log('PASS session context menu targets the indexed JSONL file')
+  } finally {
+    Menu.prototype.popup = popup
+    shell.showItemInFolder = showItem
+  }
+  await run("document.querySelector('.session-row').click()")
+  await poll(() => run(`!!document.querySelector('[aria-label=会话浏览] .katex')`), 'read-only math')
+  assert.equal(await run('window.workbench.pty.list().then(t => t.length)'), 0)
+  assert(await run(`document.querySelector('[aria-label=会话浏览]').textContent.includes('latest-branch') &&
+    !document.querySelector('[aria-label=会话浏览] .relative').textContent.includes('other-branch')`))
+  await run(`(() => { const branches = document.querySelector('[aria-label=会话分支]')
+    branches.value = 'b'; branches.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  await poll(() => run(`document.querySelector('[aria-label=会话浏览] .relative').textContent.includes('other-branch')`), 'branch selection')
+  await run("document.querySelector('[aria-label=关闭浏览]').click()")
+  console.log('PASS read-only history, branch selection and KaTeX without starting Pi')
   console.log('PASS folders, timestamps, path filter, session drill-down, paging, ordering and back')
 }
 
@@ -159,6 +194,7 @@ function seedPreview(dir) {
   const { join } = require('node:path')
   writeFileSync(join(dir, 'sample.ts'), source)
   writeFileSync(join(dir, 'sample.md'), [
+    'Inline $x^2$ and code `$x$`', '', '$$', 'x^2 + y^2 = z^2', '$$', '',
     '# 中文标题', '', '| A | B |', '|---|---|', '| 1 | 2 |', '', '- [x] 完成', '',
     '```python', 'def test():', '    return "' + 'abc'.repeat(150) + '"', '```', '',
     '<script>window.injected=true</script>', '', '[危险](javascript:alert(1))',
@@ -188,6 +224,8 @@ async function checkPreview(run, poll, clickFile) {
     !!document.querySelector('.markdown-preview td') && !!document.querySelector('.markdown-preview input:checked:disabled') &&
     !document.querySelector('.markdown-preview :is(script, a)') && !window.injected`))
   assert(await run(`[...document.querySelectorAll('.markdown-preview pre')].every(el => el.scrollWidth <= el.clientWidth + 1)`))
+  await poll(() => run(`document.querySelectorAll('.markdown-preview .katex').length === 2 &&
+    !!document.querySelector('.katex-display') && document.querySelector('.markdown-preview p code').textContent === '$x$'`), 'inline/display math')
   await click('源码')
   await poll(() => run(`!!document.querySelector('.source-code .hljs-section')`), 'Markdown source')
   await click('预览')

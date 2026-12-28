@@ -1,4 +1,4 @@
-import type { SessionListRequest, SessionSearchRequest } from '../../shared/protocol'
+import type { HistoryRequest, SessionListRequest, SessionSearchRequest } from '../../shared/protocol'
 
 export class InvalidSessionSearchRequest extends Error {}
 
@@ -26,6 +26,7 @@ export interface ResolvedProject { cwd: string }
 
 export type WorkerRequest = { requestId: number } & (
   | { type: 'list'; request: SessionListRequest }
+  | { type: 'history'; request: HistoryRequest }
   | { type: 'search'; request: SessionSearchRequest }
   | { type: 'resolveSession'; key: string }
   | { type: 'resolveProject'; key: string }

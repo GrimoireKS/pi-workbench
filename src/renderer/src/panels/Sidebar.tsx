@@ -1,5 +1,5 @@
 import { projectOrders, sessionOrders, type ProjectOrder, type SessionOrder } from '../../../shared/sorting'
-import type { ProjectGroup } from '../../../shared/protocol'
+import type { ProjectGroup, SessionMeta } from '../../../shared/protocol'
 import { useRemembered } from '../layout'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useWorkbench } from '../stores/workbench'
@@ -47,6 +47,22 @@ export function Sidebar() {
   }, [tabs])
   const canLaunch = status?.piAvailable && status.bridgeAvailable
 
+  const readingKey = useWorkbench(s => s.reading ? s.reader?.sessionKey : null)
+  const { browse, openShell, setErrorBanner } = useWorkbench.getState()
+  async function context(item: ProjectGroup | SessionMeta) {
+    try {
+      const choice = await window.workbench.menu({ key: 'sessionKey' in item ? item.sessionKey : item.projectKey })
+      if (choice === 'shell') return void openShell(item.cwd)
+      if ('sessionKey' in item) {
+        if (choice === 'browse') browse(item, true)
+        if (choice === 'resume') {
+          if ((!item.cwdExists || !canLaunch) && !sessionOwners.has(item.sessionId)) setErrorBanner('请检查 Pi 安装及项目目录。')
+          else void openSession(item)
+        }
+      } else if (choice === 'project') selectProject(item.projectKey)
+      else if (choice === 'new') void openNew(item)
+    } catch { setErrorBanner('无法打开所选目录或会话文件。') }
+  }
   const newButton = (group: ProjectGroup) => group.cwdExists && (
     <button type="button" className="quiet-button project-new size-6 shrink-0" disabled={!canLaunch}
       title={`在 ${group.cwd} 新建会话`} aria-label={`在 ${shortPath(group.cwd)} 新建会话`} onClick={() => void openNew(group)}>
@@ -123,7 +139,7 @@ export function Sidebar() {
         </p>}
         {home ? visible.map(group => (
           <div key={group.projectKey} className="mb-1 flex min-w-0 items-center gap-1">
-            <button type="button" id={group.projectKey} title={group.cwd}
+            <button type="button" id={group.projectKey} onContextMenu={e => { e.preventDefault(); void context(group) }} title={group.cwd}
               onClick={event => {
                 homeScroll.current = list.current?.scrollTop ?? 0
                 lastFolder.current = event.currentTarget.id
@@ -147,7 +163,7 @@ export function Sidebar() {
         )) : <ul className="space-y-1">
           {sessions.map((session) => {
             const tab = byId.get(sessionOwners.get(session.sessionId) ?? '') ?? byKey.get(session.sessionKey)
-            const active = !!tab && tab.ptyId === activePtyId
+            const active = readingKey ? readingKey === session.sessionKey : !!tab && tab.ptyId === activePtyId
             const created = order.session === 'created' || order.session === 'oldest'
             const time = created ? Date.parse(session.timestamp) : session.mtime
             const title = session.title || session.summary || '无标题会话'
@@ -155,8 +171,8 @@ export function Sidebar() {
               <li key={session.sessionKey}>
                 <button type="button" aria-current={active ? 'true' : undefined} data-open={tab ? '' : undefined}
                   title={session.summary && session.summary !== title ? `${title}\n${session.summary}` : title}
-                  disabled={!tab && (!session.cwdExists || !canLaunch)}
-                  onClick={() => void openSession(session)} className="session-row">
+                  onContextMenu={e => { e.preventDefault(); void context(session) }}
+                  onClick={() => browse(session)} onDoubleClick={() => void openSession(session)} className="session-row">
                   <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
                     {tab && <StatusDot status={tab.turnStatus} />}
                     <span className="truncate">{title}</span>

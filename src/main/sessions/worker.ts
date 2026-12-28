@@ -1,3 +1,4 @@
+import { history } from './history'
 import { dirname, join } from 'node:path'
 import { parentPort, workerData } from 'node:worker_threads'
 import { watch } from 'chokidar'
@@ -299,7 +300,7 @@ watcher.on('all', (_event, path) => {
 }).on('ready', schedule).on('error', () => { /* Periodic reconciliation remains available. */ })
 const timer = setInterval(reconcile, 30_000)
 
-port.on('message', (message: WorkerRequest) => {
+port.on('message', async (message: WorkerRequest) => {
   const { requestId } = message
   if (stopping) return
   if (message.type === 'shutdown') {
@@ -315,6 +316,7 @@ port.on('message', (message: WorkerRequest) => {
   }
   try {
     const value = message.type === 'list' ? list(message.request)
+      : message.type === 'history' ? await history(sessionsRoot, resolveSession(message.request.sessionKey), message.request)
       : message.type === 'search' ? search(message.request)
       : message.type === 'resolveSession' ? resolveSession(message.key) : resolveProject(message.key)
     post({ type: 'result', requestId, value })

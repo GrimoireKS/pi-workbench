@@ -125,6 +125,7 @@ async function main() {
     return shutdown([pid])
   }
   await interaction?.checkSidebar(run, poll, tmp)
+  if (interaction) await require('./tools.cjs').checkTools({ run, poll, windowNow })
   for (let n = 0; n < 6; n++) {
     await run('window.workbench.explorer.openNewSessionAtPath({path:' + JSON.stringify(dir) + '})')
   }
@@ -147,6 +148,7 @@ async function main() {
     await poll(() => run('!!document.querySelector(' + JSON.stringify(selector) + ')'), name)
     await run('document.querySelector(' + JSON.stringify(selector) + ').click()')
   }
+  if (interaction) await require('./tools.cjs').checkClick({ run, poll, windowNow, active })
   await interaction?.checkPreview(run, poll, clickFile)
   await clickFile('nested')
   await clickFile(join('nested', 'preview.txt'))
@@ -154,9 +156,40 @@ async function main() {
   await poll(preview, 'initial preview')
   const panelWidth = () => run('document.querySelector("#right-inspector").getBoundingClientRect().width')
   const savedWidth = await panelWidth()
+  let shellId
+  if (interaction) {
+    await run(`document.querySelector('[title="切换下方终端"]').click()`)
+    const launch = 'button[aria-label="新建独立终端"]'
+    await poll(() => run(`document.querySelector('${launch}')?.disabled === false`), 'shell picker')
+    await run(`document.querySelector('${launch}').click()`)
+    await poll(async () => (await listing()).some(t => t.shell) && await hosts(7), 'independent shell')
+    const shell = (await listing()).find(t => t.shell)
+    shellId = shell.ptyId
+    assert.equal(shell.cwd, dir)
+    assert.equal(shell.sessionId, null)
+    assert.equal(await selected(), 'tab-' + active)
+    await poll(() => run(`document.querySelector('#terminal-${shellId} .terminal-host').clientHeight > 78`), 'shell split height')
+    await run(`window.workbench.pty.write({ptyId:'${shellId}', data:'echo inspector-ok\\r'})`)
+    await poll(async () => (await output(shellId))?.includes('inspector-ok'), 'interactive echo')
+    const link = target => run(`window.workbench.link({ptyId:'${active}', target:${JSON.stringify(target)}})`)
+    const location = await link('nested/preview.txt:1:3')
+    assert.equal(location.path, join(dir, 'nested', 'preview.txt'))
+    assert.equal(location.column, 3)
+    assert((await link('nested')).directory)
+    await assert.rejects(link('../agent'))
+  }
   const before = Number(read(active + '.heartbeat'))
   await crash()
-  await poll(() => hosts(6), 'first reconnect')
+  await poll(() => hosts(shellId ? 7 : 6), 'first reconnect')
+  if (shellId) {
+    await poll(async () => (await output(shellId))?.includes('inspector-ok'), 'shell restored')
+    allowClose = true
+    assert(await run(`window.workbench.pty.close({ptyId:'${shellId}'})`))
+    allowClose = false
+    await run(`document.querySelector('[title="切换下方终端"]').click()`)
+    await poll(() => hosts(6), 'shell closed')
+    console.log('PASS shell split, project paths, independent shell and crash recovery')
+  }
   if (interaction) {
     await poll(() => run("document.querySelector('#projects-heading')?.textContent.endsWith('Alpha')"), 'restored project')
     assert.equal(await run('document.querySelector("select[aria-label=会话排序]").value'), 'title')

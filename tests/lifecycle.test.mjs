@@ -343,3 +343,44 @@ if (process.platform === 'win32') {
     console.log('Windows drive roots:', drives.join(' '))
   })
 }
+
+test('interactive Windows presets launch without Pi or inherited bridge flags', async () => {
+  const { interactiveShell } = load('pty/launch', {
+    '../settings/store': load('settings/store'),
+    'node:fs/promises': { stat: async () => ({ isFile: () => true }), access: async () => {} },
+  }, { platform: 'win32' })
+  const env = { SystemRoot: 'C:\\Windows', ProgramFiles: 'C:\\Program Files', ELECTRON_RUN_AS_NODE: '1',
+    PI_WORKBENCH_PTY_ID: 'old', PI_WORKBENCH_SIGNAL_FILE: 'old' }
+  for (const [shell, exe] of Object.entries({ powershell: 'powershell.exe', cmd: 'cmd.exe', pwsh: 'pwsh.exe', 'git-bash': 'bash.exe' })) {
+    const result = await interactiveShell(env, { terminal: { shell }, proxy: { mode: 'inherit' } })
+    assert(result.file.endsWith('\\' + exe))
+    assert(!result.args.includes('-Command') && !result.args.includes('-lc'))
+    assert.equal(result.env.ELECTRON_RUN_AS_NODE, undefined)
+    assert.equal(result.env.PI_WORKBENCH_PTY_ID, undefined)
+    assert.equal(result.env.PI_WORKBENCH_SIGNAL_FILE, undefined)
+    if (shell === 'git-bash') assert.equal(result.env.CHERE_INVOKING, '1')
+  }
+})
+
+test('read-only history pages past the search index limit and invalidates on append', async t => {
+  const fs = require('node:fs')
+  const boundary = load('fs-boundary')
+  const { history } = load('sessions/history', {
+    '../fs-boundary': boundary, './parser': load('sessions/parser', { '../fs-boundary': boundary }), './paths': paths,
+  })
+  const root = fs.realpathSync(mkdtempSync(join(tmpdir(), 'history-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const folder = join(root, '--project--')
+  fs.mkdirSync(folder)
+  const path = join(folder, 'example.jsonl')
+  const row = i => JSON.stringify({ type: 'message', id: String(i), parentId: i ? String(i - 1) : null,
+    message: { role: 'assistant', content: 'message-' + i } }) + '\n'
+  writeFileSync(path, '{"type":"session","id":"one"}\n' + Array.from({ length: 542 }, (_, i) => row(i)).join(''))
+  const read = (page, query = '') => history(root, { path, sessionId: 'one' }, { page, branch: '', query })
+  assert.equal((await read(0)).items.length, 40)
+  assert.equal((await read(-1)).items.at(-1).text, 'message-541')
+  assert.equal((await read(0, 'message-0')).total, 1)
+  fs.appendFileSync(path, row(542))
+  assert.equal((await read(-1)).total, 543)
+  await assert.rejects(history(root, { path, sessionId: 'changed' }, { page: 0, query: '', branch: '' }))
+})

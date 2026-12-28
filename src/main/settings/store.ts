@@ -31,7 +31,7 @@ export function isAbsoluteWindowsPath(path: string): boolean {
   return /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/?.][^\\/]*[\\/][^\\/]+)/i.test(path)
 }
 
-function validate(input: unknown, platform: NodeJS.Platform): WorkbenchSettings {
+export function validate(input: unknown, platform: NodeJS.Platform): WorkbenchSettings {
   const value = fields(input, ['proxy', 'terminal'])
   const proxy = fields(value.proxy, ['mode', 'url', 'noProxy'])
   const terminal = fields(value.terminal, ['mode', 'shell', 'customShellPath'])

@@ -15,6 +15,7 @@ process.stdin.on('data', bytes => {
 })
 process.stdout.on('resize', () => save('width', process.stdout.columns))
 send('\x1b[32mPID-' + process.pid + '\x1b[0m\r\n')
+if (process.env.TEST_INPUT === '1') send('sample.ts:2:3\r\n')
 let n = 0
 setInterval(() => {
   save('heartbeat', ++n)
