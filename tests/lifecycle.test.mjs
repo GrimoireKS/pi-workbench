@@ -54,6 +54,23 @@ function fixture(stopGroup) {
   return { manager, terminals, open: () => manager.openSession(key) }
 }
 
+test('late layout events during and after close never resize the PTY or allow input', async () => {
+  const gate = Promise.withResolvers()
+  const { manager, terminals, open } = fixture(() => gate.promise)
+  const { ptyId } = await open()
+  const sizes = []
+  terminals[0].resize = (...size) => sizes.push(size)
+  manager.resize(ptyId, 100, 30)
+  const closing = manager.close(ptyId)
+  manager.resize(ptyId, 101, 31)
+  assert.throws(() => manager.write(ptyId, 'x'), /unavailable/)
+  gate.resolve()
+  await closing
+  manager.resize(ptyId, 102, 32)
+  assert.throws(() => manager.write(ptyId, 'x'), /unavailable/)
+  assert.deepEqual(sizes, [[100, 30]])
+})
+
 for (const bound of [false, true]) {
   test('reopen waits and concurrent requests share one writer, bound=' + bound, async () => {
     const gate = Promise.withResolvers()

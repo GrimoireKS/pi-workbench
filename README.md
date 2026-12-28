@@ -64,7 +64,7 @@ Markdown 文件默认显示「预览」，支持表格、任务列表、删除�
 
 ## 桌面自动化测试
 
-在 GitHub Actions 的「Desktop tests」里可以手动运行双平台测试。提交到 main 或提交拉取请求时也会运行，只有 Markdown 变更时跳过。测试使用 macOS arm64 和 Windows x64，执行类型检查、生命周期测试和 4 轮真实 Electron 崩溃恢复。此流程不会打包或发布。
+在 GitHub Actions 的「Desktop tests」里可以手动运行双平台测试。提交到 main 或提交拉取请求时也会运行，只有 Markdown 变更时跳过。测试使用 macOS 15 arm64 和 Windows x64，执行类型检查、生命周期测试和 4 轮真实 Electron 崩溃恢复。此流程不会打包或发布。
 
 启用交互测试后，设置 `TEST_ALL_SHELLS=1` 可通过右栏选择器逐个启动 Shell，在临时项目中执行命令并核对文件。macOS 测试 Zsh 和 Bash，Windows 测试 Windows PowerShell、PowerShell 7、Git Bash 和 CMD。需要安装对应的 Shell。测试使用临时 Pi 替身，不调用模型。
 

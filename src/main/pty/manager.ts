@@ -272,8 +272,11 @@ export class PtyManager extends EventEmitter<PtyEvents> {
 
   write(ptyId: string, data: string): void { this.liveTerminal(ptyId).write(data) }
   resize(ptyId: string, cols: number, rows: number): void {
-    this.liveTerminal(ptyId).resize(cols, rows)
-    this.tabs.get(ptyId)?.screen.resize(cols, rows)
+    // Layout notifications can arrive after the tab starts closing or is removed.
+    const tab = this.tabs.get(ptyId)
+    if (!tab?.terminal || tab.closing || tab.exit) return
+    tab.terminal.resize(cols, rows)
+    tab.screen.resize(cols, rows)
   }
 
   setOutputReady(ready: boolean): void {
