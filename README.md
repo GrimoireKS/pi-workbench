@@ -62,6 +62,12 @@ Markdown 文件默认显示「预览」，支持表格、任务列表、删除�
 
 使用 Node.js 24 执行 `pnpm test` 运行会话生命周期测试。Windows 测试还会用 node-pty 启动并关闭一个临时 Node.js 进程。
 
+## 桌面自动化测试
+
+在 GitHub Actions 的「Desktop tests」里可以手动运行双平台测试。提交到 main 或提交拉取请求时也会运行，只有 Markdown 变更时跳过。测试使用 macOS arm64 和 Windows x64，执行类型检查、生命周期测试和 4 轮真实 Electron 崩溃恢复。此流程不会打包或发布。
+
+启用交互测试后，设置 `TEST_ALL_SHELLS=1` 可通过右栏选择器逐个启动 Shell，在临时项目中执行命令并核对文件。macOS 测试 Zsh 和 Bash，Windows 测试 Windows PowerShell、PowerShell 7、Git Bash 和 CMD。需要安装对应的 Shell。测试使用临时 Pi 替身，不调用模型。
+
 ## 测试界面恢复
 
 在可启动 Electron 的桌面环境中，使用与 Electron 匹配的原生模块运行 `pnpm test:recovery`。测试会构建工作台，使用临时配置和 6 个真实 PTY 运行测试程序，默认用 `forcefullyCrashRenderer()` 触发 20 次渲染进程崩溃。终端中出现 Chromium 的 `Crashing because hung` 属于预期现象。测试检查进程身份、离线输出、退出码、界面恢复、输入、窗口替换和最终清理。

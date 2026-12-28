@@ -52,5 +52,6 @@ jobs:
       - name: Test desktop interactions and renderer recovery
         env:
           TEST_INPUT: '1'
+          TEST_ALL_SHELLS: '1'
           CRASH_CYCLES: '4'
         run: pnpm run test:recovery

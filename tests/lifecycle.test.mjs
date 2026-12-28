@@ -368,7 +368,7 @@ test('read-only history pages past the search index limit and invalidates on app
   const { history } = load('sessions/history', {
     '../fs-boundary': boundary, './parser': load('sessions/parser', { '../fs-boundary': boundary }), './paths': paths,
   })
-  const root = fs.realpathSync(mkdtempSync(join(tmpdir(), 'history-')))
+  const root = fs.realpathSync.native(mkdtempSync(join(tmpdir(), 'history-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const folder = join(root, '--project--')
   fs.mkdirSync(folder)

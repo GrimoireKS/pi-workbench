@@ -57,6 +57,11 @@ async function checkInput({ wc, run, poll, id, readInput }) {
     wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: end, y })
     await poll(() => run(`!!document.querySelector('${root} button[aria-label="复制终端选区"]')`), 'selection')
   }
+  if (process.platform === 'darwin') {
+    await select(2)
+    key(['meta'])
+    await poll(() => clipboard.readText() === 'PI', 'Command+C clipboard', 3000)
+  }
   await select(4)
   key(['control'])
   await poll(async () => await clipboard.readText() === 'PID-', 'Ctrl+C clipboard', 3000)

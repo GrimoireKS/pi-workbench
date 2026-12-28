@@ -8,7 +8,8 @@ const { join, resolve, delimiter } = require('node:path')
 const { setTimeout: wait } = require('node:timers/promises')
 const { pathToFileURL } = require('node:url')
 const root = resolve(__dirname, '..')
-const tmp = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'workbench-crash-')))
+// Match fs.promises.realpath in the application, including expanded Windows 8.3 aliases.
+const tmp = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), 'workbench-crash-')))
 // Inspect xterm's DOM rows instead of GPU pixels in this integration test.
 app.commandLine.appendSwitch('disable-webgl')
 const dir = join(tmp, 'project')
@@ -165,10 +166,12 @@ async function main() {
     await poll(async () => (await listing()).some(t => t.shell) && await hosts(7), 'independent shell')
     const shell = (await listing()).find(t => t.shell)
     shellId = shell.ptyId
+    assert.equal(shell.shell, process.platform === 'win32' ? 'powershell' : process.platform === 'darwin' ? 'zsh' : 'bash')
     assert.equal(shell.cwd, dir)
     assert.equal(shell.sessionId, null)
     assert.equal(await selected(), 'tab-' + active)
     await poll(() => run(`document.querySelector('#terminal-${shellId} .terminal-host').clientHeight > 78`), 'shell split height')
+    await poll(async () => (await output(shellId))?.trim(), 'interactive prompt')
     await run(`window.workbench.pty.write({ptyId:'${shellId}', data:'echo inspector-ok\\r'})`)
     await poll(async () => (await output(shellId))?.includes('inspector-ok'), 'interactive echo')
     const link = target => run(`window.workbench.link({ptyId:'${active}', target:${JSON.stringify(target)}})`)
@@ -186,8 +189,13 @@ async function main() {
     allowClose = true
     assert(await run(`window.workbench.pty.close({ptyId:'${shellId}'})`))
     allowClose = false
-    await run(`document.querySelector('[title="切换下方终端"]').click()`)
     await poll(() => hosts(6), 'shell closed')
+    if (process.env.TEST_ALL_SHELLS === '1') {
+      allowClose = true
+      try { await require('./tools.cjs').checkShells({ run, poll, listing, output, hosts, read, dir }) }
+      finally { allowClose = false }
+    }
+    await run(`document.querySelector('[title="切换下方终端"]').click()`)
     console.log('PASS shell split, project paths, independent shell and crash recovery')
   }
   if (interaction) {
