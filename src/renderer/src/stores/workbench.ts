@@ -30,12 +30,15 @@ function getStoredTheme(): WorkbenchTheme {
 interface State {
   theme: WorkbenchTheme
   status: WorkbenchStatus | null
+  projectKey: string | null
+  projects: ProjectGroup[]
+  selectProject(projectKey: string | null): void
   filter: string
   order: ListOrder
   setOrder(order: ListOrder): void
   searchOpen: boolean
   settingsOpen: boolean
-  groups: ProjectGroup[]
+  sessions: SessionMeta[]
   nextCursor: string | null
   loadingSessions: boolean
   tabs: PtyTabState[]
@@ -94,20 +97,6 @@ interface Connection {
 
 let connection: Connection | undefined
 
-function mergeGroups(previous: ProjectGroup[], next: ProjectGroup[]): ProjectGroup[] {
-  const groups = new Map(previous.map((group) => [group.projectKey, group]))
-  for (const group of next) {
-    const old = groups.get(group.projectKey)
-    if (!old) groups.set(group.projectKey, group)
-    else {
-      const sessions = new Map(old.sessions.map((session) => [session.sessionKey, session]))
-      for (const session of group.sessions) sessions.set(session.sessionKey, session)
-      groups.set(group.projectKey, { ...group, sessions: [...sessions.values()] })
-    }
-  }
-  return [...groups.values()]
-}
-
 // Preserve the existing exact-ID owner while it remains bound, as in PtyManager.
 function getOwners(tabs: PtyTabState[], previous: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
   const live = new Map(tabs.map((tab) => [tab.ptyId, tab.sessionId]))
@@ -127,28 +116,30 @@ export const useWorkbench = create<State>((set, get) => {
     current.timer = undefined
     current.dirty = false
     const query = ++current.query
-    const { filter, order, nextCursor, groups } = get()
+    const { projectKey, filter, order, nextCursor, sessions } = get()
     let cursor = more ? nextCursor : null
-    let results = more ? groups : []
+    let projects = get().projects
+    const results = new Map((more ? sessions : []).map(item => [item.sessionKey, item]))
     const valid = () => connection === current && current.query === query
     const requestedPages = more ? 1 : Math.max(1, current.loadedPages)
     let pages = 0
     set({ loadingSessions: true })
     try {
       do {
-        const page = await current.api.sessions.list({ filter, order, ...(cursor ? { cursor } : {}) })
+        const page = await current.api.sessions.list({ projectKey: projectKey ?? undefined, filter, order, ...(cursor ? { cursor } : {}) })
         if (!valid()) return
-        results = mergeGroups(results, page.groups)
+        if (page.projects) projects = page.projects
+        for (const item of page.sessions) results.set(item.sessionKey, item)
         cursor = page.nextCursor
         pages++
       } while (cursor && pages < requestedPages)
       current.loadedPages = more ? current.loadedPages + pages : pages
       const titles = new Map(get().sessionTitles)
-      for (const group of results) for (const session of group.sessions) {
+      for (const session of results.values()) {
         const title = session.title || session.summary
         if (title) titles.set(session.sessionKey, title)
       }
-      set({ groups: results, nextCursor: cursor, sessionTitles: titles })
+      set({ projects, sessions: [...results.values()], nextCursor: cursor, sessionTitles: titles })
       if (get().errorBanner === '无法读取会话索引，请重试。') set({ errorBanner: null })
     } catch {
       if (valid()) set({ errorBanner: '无法读取会话索引，请重试。' })
@@ -218,11 +209,13 @@ export const useWorkbench = create<State>((set, get) => {
   return {
     theme: getStoredTheme(),
     status: null,
+    projectKey: null,
+    projects: [],
     filter: '',
     order: getStoredOrder(),
     searchOpen: false,
     settingsOpen: false,
-    groups: [],
+    sessions: [],
     nextCursor: null,
     loadingSessions: true,
     tabs: [],
@@ -308,9 +301,17 @@ export const useWorkbench = create<State>((set, get) => {
     loadMoreSessions() {
       if (connection && !get().loadingSessions && get().nextCursor) void querySessions(connection, true)
     },
+    selectProject(projectKey) {
+      if (get().projectKey === projectKey) return
+      set({ projectKey, filter: '', sessions: [], nextCursor: null })
+      if (connection) {
+        connection.loadedPages = 0
+        void querySessions(connection)
+      }
+    },
     setOrder(order) {
       try { localStorage.setItem(orderKey, JSON.stringify(order)) } catch { /* Keep it for this window. */ }
-      set({ order, groups: [], nextCursor: null })
+      set({ order, sessions: [], nextCursor: null })
       if (connection) {
         connection.loadedPages = 0
         void querySessions(connection)
@@ -319,7 +320,7 @@ export const useWorkbench = create<State>((set, get) => {
     setFilter(filter) {
       if (filter === get().filter) return
       const current = connection
-      set({ filter, groups: [], nextCursor: null, loadingSessions: true })
+      set({ filter, sessions: [], nextCursor: null, loadingSessions: true })
       if (!current) return
       current.query++
       current.loadedPages = 0
@@ -407,14 +408,14 @@ export const useWorkbench = create<State>((set, get) => {
 
 export function restoreWorkbench(): void {
   useWorkbench.setState({
-    filter: recall('filter', ''), leftView: recall<LeftView>('leftView', 'sessions'),
+    projectKey: recall<string | null>('projectKey', null), filter: recall('filter', ''), leftView: recall<LeftView>('leftView', 'sessions'),
     rightTab: recall<RightTab>('rightTab', 'files'), rightPanelOpen: recall('rightPanelOpen', true),
     fileTabs: recall<FileTab[]>('fileTabs', []), activeFilePath: recall<string | null>('activeFilePath', null),
     launchLabels: new Map(recall<[string, LaunchLabel][]>('labels', [])),
     searchOpen: recall('searchOpen', false),
   })
   useWorkbench.subscribe((state, prev) => {
-    for (const key of ['filter', 'leftView', 'rightTab', 'rightPanelOpen', 'fileTabs', 'activeFilePath', 'searchOpen'] as const) {
+    for (const key of ['projectKey', 'filter', 'leftView', 'rightTab', 'rightPanelOpen', 'fileTabs', 'activeFilePath', 'searchOpen'] as const) {
       if (state[key] !== prev[key]) remember(key, state[key])
     }
     if (state.activePtyId !== prev.activePtyId) remember('selected', state.activePtyId)

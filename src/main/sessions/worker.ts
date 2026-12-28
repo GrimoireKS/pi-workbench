@@ -34,8 +34,8 @@ const clearMessages = db.prepare<[string]>('DELETE FROM session_messages WHERE s
 const insertMessage = db.prepare<[string, IndexedMessage['role'], number, number | null, string]>(`
   INSERT INTO session_messages(session_path, role, is_active_branch, timestamp, content) VALUES (?, ?, ?, ?, ?)
 `)
-const setCwdExists = db.prepare<[number, string]>(
-  'UPDATE sessions SET cwd_exists = ?1 WHERE cwd = ?2 AND cwd_exists != ?1',
+const setCwdExists = db.prepare<{ cwd: string; present: number }>(
+  'UPDATE sessions SET cwd_exists = @present WHERE cwd = @cwd AND cwd_exists != @present',
 )
 const list = createSessionList(db)
 
@@ -183,7 +183,7 @@ const commit = db.transaction((upserts: SessionUpsert[], deletes: Iterable<strin
     changed = true
   }
   for (const path of deletes) if (remove.run(path).changes) changed = true
-  for (const [cwd, exists] of availability) if (setCwdExists.run(exists, cwd).changes) changed = true
+  for (const [cwd, exists] of availability) if (setCwdExists.run({ present: exists, cwd }).changes) changed = true
   return changed
 })
 

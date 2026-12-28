@@ -133,13 +133,13 @@ export function registerIpc({ window, rendererUrl, status, settings, sessions, p
     return settings.save(args[0])
   })
   invoke(IPC.sessionList, (args) => {
-    const { filter, cursor, order } = fields(args, ['filter'], ['cursor', 'order'])
+    const { filter, cursor, order, projectKey } = fields(args, ['filter'], ['cursor', 'order', 'projectKey'])
     if (order !== undefined && !isListOrder(order)) invalid()
     const query = text(filter, 512, 0)
     if (query.includes('\0')) invalid()
     const page = cursor === undefined ? undefined : text(cursor, 80 * 1024)
     if (page !== undefined && /[^a-zA-Z0-9_-]/.test(page)) invalid()
-    return sessions.list({ filter: query, cursor: page, order })
+    return sessions.list({ filter: query, cursor: page, order, projectKey: projectKey === undefined ? undefined : keyOf(projectKey, 'project') })
   })
   invoke(IPC.sessionSearch, (args) => {
     if (args.length !== 1) invalid()

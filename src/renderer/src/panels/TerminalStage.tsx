@@ -36,7 +36,7 @@ export function TerminalStage({ toggleRightPanel, notice }: { toggleRightPanel()
               const active = tab.ptyId === activePtyId
               const launch = launchLabels.get(tab.ptyId)
               const cwd = tab.cwd ?? launch?.cwd
-              const title = (tab.sessionKey && titles.get(tab.sessionKey)) || (!tab.cwd && launch?.title) ||
+              const title = (tab.sessionKey && titles.get(tab.sessionKey)) || launch?.title ||
                 (cwd ? shortPath(cwd) : 'Pi 终端')
               return (
                 <div key={tab.ptyId} ref={active ? selectedTab : undefined} role="presentation"

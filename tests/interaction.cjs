@@ -100,56 +100,98 @@ function seedSessions(tmp) {
   }
 }
 
-async function checkSidebar(run, poll) {
+async function checkSidebar(run, poll, tmp) {
   const first = title => poll(() => run(`document.querySelector('.session-row span span')?.textContent === '${title}'`), title)
   const set = (label, value) => run(`(() => {
     const field = document.querySelector('select[aria-label="${label}排序"]')
     field.value = '${value}'
     field.dispatchEvent(new Event('change', { bubbles: true }))
   })()`)
-  await first('Alpha-001')
+  const choose = name => run(`[...document.querySelectorAll('.project-row')].find(b => b.title.endsWith('${name}')).click()`)
+  const enter = value => run(`(() => {
+    const el = document.querySelector('#sidebar-sessions input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el, '${value}')
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  const click = label => run(`[...document.querySelectorAll('#sidebar-sessions button')].find(el => el.textContent === '${label}').click()`)
+  const home = name => poll(() => run(`document.querySelectorAll('.project-row').length === 2 &&
+    document.querySelector('.project-row').title.endsWith('${name}') && !document.querySelector('.session-row')`), name)
+  await home('Alpha')
+  assert(await run(`[...document.querySelectorAll('.project-row')].every(b => b.textContent.includes(b.title) && b.querySelector('time'))`))
+  assert(await run(`[...document.querySelectorAll('#sidebar-sessions .project-new')].every(el => !el.textContent && el.title && el.ariaLabel)`))
+  assert(!await run(`/全部展开|全部收起|还原/.test(document.querySelector('#sidebar-sessions').textContent)`))
   await set('项目', 'count')
+  await home('Zeta')
+  assert.equal(await run(`document.querySelector('.project-row time').dateTime`), new Date(Date.UTC(2025, 0, 103)).toISOString())
+  // Exercise a second real index scan after the initial cache has been populated.
+  const changed = require('node:path').join(tmp, 'agent', 'sessions', '--Zeta--', '102.jsonl')
+  const updated = new Date(Date.UTC(2026, 1, 2))
+  require('node:fs').utimesSync(changed, updated, updated)
+  await poll(() => run(`document.querySelector('.project-row time')?.dateTime === '${updated.toISOString()}'`), 'live folder time')
+  console.log('PASS live index rescan after updating a session')
+  await enter('zet')
+  await poll(() => run("document.querySelectorAll('.project-row').length === 1"), 'path filter')
+  await choose('Zeta')
   await first('Zeta-102')
   await set('会话', 'messages')
   await first('Zeta-001')
   await set('会话', 'title')
   await first('Zeta-000')
-  const latest = () => run(`document.querySelector('#sidebar-sessions section time').dateTime`)
-  // The newest session sorts onto the second page.
-  assert.equal(await latest(), new Date(Date.UTC(2025, 0, 103)).toISOString())
-  await run(`document.querySelector('#sidebar-sessions section [aria-expanded=true]').click()`)
-  assert(await run(`document.querySelector('#sidebar-sessions section time').getBoundingClientRect().width > 0`))
-  await run(`document.querySelector('#sidebar-sessions section [aria-expanded=false]').click()`)
-  assert(await run('!!document.querySelector("[aria-label=\'103 条会话\']")'))
-  const click = label => run(`[...document.querySelectorAll('#sidebar-sessions button')].find(el => el.textContent === '${label}').click()`)
-  const view = expected => poll(() => run(`[...document.querySelectorAll('#sidebar-sessions section [aria-expanded]')]
-    .map(el => el.ariaExpanded === 'true' ? '1' : '0').join('') === '${expected}'`), 'project expansion ' + expected)
-  await click('全部收起')
-  await view('0')
   await click('加载更多会话')
-  await poll(() => run('document.querySelectorAll(".session-row").length === 105'), 'all sessions')
-  assert.equal(await latest(), new Date(Date.UTC(2025, 0, 103)).toISOString())
-  await view('00')
-  await click('还原')
-  await view('11')
-  await run(`document.querySelector('#sidebar-sessions section [aria-expanded]').click()`)
-  await view('01')
-  await click('全部展开')
-  await view('11')
-  await click('还原')
-  await view('01')
-  await click('全部收起')
-  await view('00')
-  await click('全部展开')
-  await view('11')
-  await run(`document.querySelectorAll('#sidebar-sessions section [aria-expanded]')[1].click()`)
-  await view('10')
-  await click('还原')
-  await view('01')
-  assert(await run(`[...document.querySelectorAll('#sidebar-sessions .project-new')].every(el => !el.textContent && el.title && el.ariaLabel)`))
-  console.log('PASS latest project time across pages, collapse/expand/restore and icon-only launch')
+  await poll(() => run(`document.querySelectorAll('.session-row').length === 103 &&
+    [...document.querySelectorAll('.session-row')].every(el => el.textContent.includes('Zeta-'))`), 'folder pagination')
+  await enter('Zeta-102')
+  await first('Zeta-102')
+  await click('返回全部项目')
+  await poll(() => run("document.querySelector('#sidebar-sessions input').value === 'zet' && document.querySelectorAll('.project-row').length === 1"), 'restore path filter')
+  await enter('')
   await set('项目', 'name')
+  await home('Alpha')
+  await choose('Alpha')
   await first('Alpha-000')
-  console.log('PASS real SQLite index, two independent sort controls and second page')
+  assert.equal(await run("document.querySelectorAll('.session-row').length"), 2)
+  console.log('PASS folders, timestamps, path filter, session drill-down, paging, ordering and back')
 }
-module.exports = { checkInput, checkSidebar, seedSessions }
+
+const source = 'const value = "' + '长字符xx'.repeat(100) + '";\n// <img src=x onerror=alert(1)>\n'
+function seedPreview(dir) {
+  const { writeFileSync } = require('node:fs')
+  const { join } = require('node:path')
+  writeFileSync(join(dir, 'sample.ts'), source)
+  writeFileSync(join(dir, 'sample.md'), [
+    '# 中文标题', '', '| A | B |', '|---|---|', '| 1 | 2 |', '', '- [x] 完成', '',
+    '```python', 'def test():', '    return "' + 'abc'.repeat(150) + '"', '```', '',
+    '<script>window.injected=true</script>', '', '[危险](javascript:alert(1))',
+  ].join('\n'))
+}
+async function checkPreview(run, poll, clickFile) {
+  const click = label => run(`[...document.querySelectorAll('#file-preview button')].find(el => el.textContent === '${label}').click()`)
+  const wrap = () => run(`(() => {
+    const view = document.querySelector('[aria-label="文件源码"]')
+    return view.scrollWidth <= view.clientWidth + 1
+  })()`)
+  await clickFile('sample.ts')
+  await poll(() => run(`!!document.querySelector('.source-line .hljs-keyword')`), 'TypeScript highlight')
+  assert.equal(await run("document.querySelector('.source-code').textContent"), source)
+  assert.equal(await run("document.querySelectorAll('.source-line').length"), 3)
+  assert(!await run("!!document.querySelector('.source-line img')"))
+  assert(await wrap())
+  await click('自动换行')
+  await poll(async () => !await wrap(), 'unwrapped source')
+  await click('复制全文')
+  await poll(async () => await run('navigator.clipboard.readText()') === source, 'copy original text')
+  await click('自动换行')
+  await poll(wrap, 'wrap again')
+  await clickFile('sample.md')
+  await poll(() => run(`!!document.querySelector('.markdown-preview pre .hljs-keyword')`), 'Python fence')
+  assert(await run(`document.querySelector('.markdown-preview h1').textContent === '中文标题' &&
+    !!document.querySelector('.markdown-preview td') && !!document.querySelector('.markdown-preview input:checked:disabled') &&
+    !document.querySelector('.markdown-preview :is(script, a)') && !window.injected`))
+  assert(await run(`[...document.querySelectorAll('.markdown-preview pre')].every(el => el.scrollWidth <= el.clientWidth + 1)`))
+  await click('源码')
+  await poll(() => run(`!!document.querySelector('.source-code .hljs-section')`), 'Markdown source')
+  await click('预览')
+  await poll(() => run(`!!document.querySelector('.markdown-preview h1')`), 'Markdown preview')
+  console.log('PASS safe syntax colors, soft wrap, line numbers, copy, Markdown table, tasks and fenced code')
+}
+module.exports = { checkInput, checkSidebar, seedSessions, seedPreview, checkPreview }

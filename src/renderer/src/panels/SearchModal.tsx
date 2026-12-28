@@ -29,7 +29,7 @@ function highlightedSnippet({ snippet, highlights }: SessionSearchHit): ReactNod
 }
 
 export function SearchModal() {
-  const groups = useWorkbench((s) => s.groups)
+  const groups = useWorkbench((s) => s.projects)
   const { openSession, setSearchOpen } = useWorkbench.getState()
   const [query, setQuery] = useRemembered('SearchModal.query', '')
   const [scope, setScope] = useRemembered<SearchScope>('SearchModal.scope', 'all')

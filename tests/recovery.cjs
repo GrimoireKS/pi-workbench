@@ -32,6 +32,7 @@ const fixture = join(__dirname, 'terminal-fixture.cjs')
 const realPi = process.env.PI_TEST_CLI
 const interaction = !realPi && process.env.TEST_INPUT === '1' ? require('./interaction.cjs') : null
 interaction?.seedSessions(tmp)
+interaction?.seedPreview(dir)
 if (realPi && process.platform === 'win32') throw Error('PI_TEST_CLI requires a POSIX test host')
 if (process.platform === 'win32') {
   const dest = join(bin, 'node_modules/@earendil-works/pi-coding-agent/dist')
@@ -123,7 +124,7 @@ async function main() {
     console.log('PASS offline Pi, bridge session, PID, partially typed input')
     return shutdown([pid])
   }
-  await interaction?.checkSidebar(run, poll)
+  await interaction?.checkSidebar(run, poll, tmp)
   for (let n = 0; n < 6; n++) {
     await run('window.workbench.explorer.openNewSessionAtPath({path:' + JSON.stringify(dir) + '})')
   }
@@ -133,7 +134,7 @@ async function main() {
   const [burst, active, , , , end] = ids
   await run(`document.getElementById('tab-${active}').click()`)
   await poll(async () => (await output(active))?.includes('PID-' + original.get(active)), 'initial screen')
-  await run(`const field = document.querySelector('input[aria-label="按标题或路径搜索会话"]');
+  await run(`const field = document.querySelector('#sidebar-sessions input');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'keep-this');
     field.dispatchEvent(new Event('input',{bubbles:true}));`)
   await poll(async () => (await run('window.workbench.recover()')).layout.includes('keep-this'), 'saved selection')
@@ -146,6 +147,7 @@ async function main() {
     await poll(() => run('!!document.querySelector(' + JSON.stringify(selector) + ')'), name)
     await run('document.querySelector(' + JSON.stringify(selector) + ').click()')
   }
+  await interaction?.checkPreview(run, poll, clickFile)
   await clickFile('nested')
   await clickFile(join('nested', 'preview.txt'))
   const preview = () => run('document.querySelector("#file-preview")?.textContent.includes("PREVIEW-CONTENT")')
@@ -156,11 +158,11 @@ async function main() {
   await crash()
   await poll(() => hosts(6), 'first reconnect')
   if (interaction) {
-    assert.equal(await run('document.querySelector("select[aria-label=项目排序]").value'), 'name')
+    await poll(() => run("document.querySelector('#projects-heading')?.textContent.endsWith('Alpha')"), 'restored project')
     assert.equal(await run('document.querySelector("select[aria-label=会话排序]").value'), 'title')
   }
   assert.equal(await selected(), 'tab-' + active)
-  assert.equal(await run('document.querySelector("input[aria-label=按标题或路径搜索会话]").value'), 'keep-this')
+  assert.equal(await run('document.querySelector("#sidebar-sessions input").value'), 'keep-this')
   assert((await output(active)).includes('PID-' + original.get(active)))
   assert.equal(read(active + '.input'), '')
   await poll(preview, 'preview restoration')
@@ -175,7 +177,7 @@ async function main() {
   await poll(() => hosts(6), 'second reconnect')
   await poll(async () => (await listing()).find(t => t.ptyId === end)?.exitNotice?.includes('7'), 'offline exit')
   await poll(async () => (await output(burst))?.includes('FLOOD-DONE'), 'large output')
-  assert((await output(end)).includes('FINAL-MARKER'))
+  await poll(async () => (await output(end))?.includes('FINAL-MARKER'), 'final screen rendered')
   await poll(() => run(`window.workbench.subagents.list().then(items => items.some(x => x.ptyId === '${active}' && x.status === 'completed'))`), 'subagent completed')
   assert(Number(read(active + '.heartbeat')) > before)
   console.log('PASS preview, expanded project tree, subagent status while disconnected')
@@ -217,7 +219,7 @@ async function main() {
   await poll(() => hosts(6), 'window replacement')
   assert.equal(await selected(), 'tab-' + active)
   assert.deepEqual(starts(), original)
-  assert((await output(end)).includes('FINAL-MARKER'))
+  await poll(async () => (await output(end))?.includes('FINAL-MARKER'), 'final screen rendered')
   assert(await run("window.workbench.pty.close({ptyId:'" + end + "'})"))
   await poll(async () => (await listing()).length === 5 && await hosts(5), 'dismiss ended tab')
   console.log('PASS input, paste, resize, replacement window')

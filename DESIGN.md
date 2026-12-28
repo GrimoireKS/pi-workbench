@@ -99,7 +99,7 @@ interface PiBridgeSnapshotV1 {
 
 - **扫描**：枚举 `~/.pi/agent/sessions/--<path>--/<timestamp>_<session-id>.jsonl`。首行必须是 Pi 会话 header，解析 `cwd`、`id`、`version`、`timestamp`、可选 `parentSession`。以 header 的 `cwd` 分组与判定目录是否存在，不把有损编码的目录名反解成真实路径。
 - **元数据**：用最新有效 `session_info.name` 作为标题，否则使用首条用户消息的纯文本短摘要，再回退到无标题；用文件 `mtime` 作为最后更新时间，统计有效 `type: 'message'` 条目数（文件级，包含分支中的消息，不等同于当前 TUI 对话轮数）。流式读取并限制单行及摘要大小，无需在 DB 保留正文。无换行的尾部记录若尚不可解析，等待下一次变更或重试，保留已有有效索引；单个损坏文件不得中断扫描。
-- **索引存储**：SQLite 文件放在 Electron `userData` 下；索引进程独占连接和写入。`sessions` 以规范文件路径为键，保存 `session_id`、`cwd`、`version`、`timestamp`、`parent_session`、`title`、`summary`、`message_count`、`cwd_exists`、`mtime`、`size`；为项目分组、更新时间排序及 ID 查找建普通索引。后端在索引进程内按标题、路径做参数化过滤，先按用户选择的项目和会话顺序排序，再分页返回。工作目录和会话路径用来区分并列项。游标与过滤条件和排序偏好绑定。输入与查询结果应可关联，防止慢响应覆盖新过滤结果。
+- **索引存储**：SQLite 文件放在 Electron `userData` 下；索引进程独占连接和写入。`sessions` 以规范文件路径为键，保存 `session_id`、`cwd`、`version`、`timestamp`、`parent_session`、`title`、`summary`、`message_count`、`cwd_exists`、`mtime`、`size`；为项目分组、更新时间排序及 ID 查找建普通索引。首页按工作目录汇总全部项目、最近会话修改时间与会话数量，不加载会话正文或明细。选择项目后，索引进程在对应目录内按标题、路径做参数化过滤并排序分页，使用会话路径区分并列项。游标与目录、过滤条件和会话排序偏好绑定。输入与查询结果应可关联，防止慢响应覆盖新过滤结果。
 - **更新**：启动先复用已有缓存，再对根目录扫描。`chokidar` 监听目录变化，合并密集通知；按 `(mtime, size)` 跳过未变化文件，变化则重新提取该文件元数据并批量提交，删除确认后只移除索引记录。周期性 reconciliation（初始可设为 30 秒）补发现新目录、删除、漏报，并重新检查项目 `cwd`，即使 JSONL 没有变动。暂时不可读不视为已删除；缓存可重建。`cwd` 缺失的组标红并保留历史条目，左栏提示不可启动；Phase 1 不提供迁移。
 
 ### 3.4 `pi-subagents` 只读观测 — `src/main/subagents/`
@@ -114,9 +114,9 @@ interface PiBridgeSnapshotV1 {
 
 | 区域 | Phase 1 行为 |
 | --- | --- |
-| 左栏 | 文件夹分组、历史会话列表、快速标题/路径过滤、孤儿目录标红、已绑定会话的 `idle` / `running` / `failed` 状态灯；点击已有绑定聚焦 Tab；在有效项目目录下新建会话。未绑定历史会话不显示活跃状态灯。 |
+| 左栏 | 文件夹列表显示路径和最近会话时间，点击后进入项目内的历史会话列表，支持返回原位置、快速标题/路径过滤、孤儿目录标红、已绑定会话的 `idle` / `running` / `failed` 状态灯；点击已有绑定聚焦 Tab；在有效项目目录下新建会话。未绑定历史会话不显示活跃状态灯。 |
 | 中栏 | 多 Tab 真 `pi` TUI。Tab 标题和状态来自绑定及索引；支持聚焦与关闭，切 Tab 使用 CSS 隐藏保活。键盘交互交给当前 TUI，插件弹层与输入仍由 Pi 处理。 |
-| 右栏（可折叠） | 实时展示“当前会话任务”和“全局 / 未归属任务”，含状态、耗时与按需日志尾部。折叠不停止后端观测；展开使用最新快照。 |
+| 右栏（可折叠） | 文件预览支持代码高亮、Markdown 预览与源码切换、长行软换行。高亮在独立 Worker 中进行，渲染器仅接收文本和样式类。实时展示“当前会话任务”和“全局 / 未归属任务”，含状态、耗时与按需日志尾部。折叠不停止后端观测；展开使用最新快照。 |
 
 `react-resizable-panels` 管理三栏尺寸与折叠，Zustand 管理 `activePtyId`、Tab 列表、过滤条件和索引/观测 DTO。`Terminal` 及 addon 实例由中栏组件按 `ptyId` 持有，不放进 Zustand，也不因 Zustand 状态更新而重建。Main 持有实际 PTY、绑定和资源生命周期。
 

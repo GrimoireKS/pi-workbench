@@ -34,7 +34,6 @@ export interface ProjectGroup {
   cwdExists: boolean
   total: number
   latestMtime: number
-  sessions: SessionMeta[]
 }
 
 export interface PtyTabState {
@@ -90,8 +89,8 @@ export type WorkbenchSettingsResponse = { settings: WorkbenchSettings; platform:
 
 type Subscribe<T> = (listener: (event: T) => void) => () => void
 
-export interface SessionListRequest { filter: string; cursor?: string; order?: ListOrder }
-export interface SessionListResult { groups: ProjectGroup[]; nextCursor: string | null }
+export interface SessionListRequest { projectKey?: string; filter: string; cursor?: string; order?: ListOrder }
+export interface SessionListResult { projects?: ProjectGroup[]; sessions: SessionMeta[]; nextCursor: string | null }
 export type SearchScope = 'all' | 'title' | 'body'
 export type SearchTimeRange = 'all' | 'today' | '7d' | '30d'
 export interface SessionSearchRequest {

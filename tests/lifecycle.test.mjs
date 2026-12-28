@@ -236,7 +236,7 @@ test('slow renderer cannot stall PTY parsing and receives a bounded replacement 
   assert.equal(buffer.getLine(buffer.baseY + buffer.cursorY).translateToString(true), 'tail')
 })
 
-test('sidebar ranks whole projects and their sessions before paging and filtering', () => {
+test('sidebar lists all folders and scopes sorting, filtering and cursors to one folder', () => {
   const { DatabaseSync } = require('node:sqlite')
   const db = new DatabaseSync(':memory:')
   const sorting = load('../shared/sorting')
@@ -244,9 +244,9 @@ test('sidebar ranks whole projects and their sessions before paging and filterin
     '../../shared/sorting': sorting, './paths': paths, './schema': load('sessions/schema'),
   })
   db.exec(`CREATE TABLE sessions (
-    path TEXT PRIMARY KEY, cwd TEXT, title TEXT, mtime REAL, timestamp TEXT, message_count INTEGER, session_id TEXT
+    path TEXT PRIMARY KEY, cwd TEXT, title TEXT, mtime REAL, timestamp TEXT, message_count INTEGER, session_id TEXT, cwd_exists INTEGER DEFAULT 1
   )`)
-  const insert = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)')
+  const insert = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, 1)')
   const alpha = 'C:\\repo\\Alpha'
   const zeta = '/repo/zeta'
   assert.equal(sorting.shortPath(alpha), 'Alpha')
@@ -257,30 +257,37 @@ test('sidebar ranks whole projects and their sessions before paging and filterin
   insert.run('s105', alpha, 'Match Y', 10, '2026-03-01', 1, '105')
   insert.run('s106', alpha, 'Match Z', 20, '2026-01-01', 8, '106')
   const list = createSessionList(db)
-  const first = (project, session, filter = '') => list({ filter, order: { project, session } }).groups[0]
-  assert.equal(list({ filter: '' }).groups[0].sessions[0].sessionId, '106')
-  assert.equal(first('name', 'created').sessions[0].sessionId, '105')
-  assert.equal(first('updated', 'oldest').sessions[0].sessionId, '106')
-  assert.equal(first('count', 'messages').sessions[0].sessionId, '104')
-  assert.equal(first('count', 'title').sessions[0].title, 'A Match')
-  assert.equal(first('count', 'title', 'match').cwd, alpha)
-  assert.equal(first('name', 'created').latestMtime, 20)
-  assert.equal(first('name', 'title', 'Match Y').latestMtime, 20)
-  for (const project of Object.keys(sorting.projectOrders)) {
-    for (const session of Object.keys(sorting.sessionOrders)) {
-      const request = { filter: '', order: { project, session } }
-      const page = list(request)
-      assert.equal(page.groups[0].total, project === 'count' ? 105 : 2)
-      const cursor = page.nextCursor
-      assert(cursor)
-      assert.throws(() => list({ ...request, cursor, filter: 'changed' }), /cursor/)
-      assert.throws(() => list({ ...request, cursor, order: { project, session: session === 'updated' ? 'title' : 'updated' } }), /cursor/)
-      const next = list({ ...request, cursor })
-      assert.equal(next.nextCursor, null)
-      const ids = [...page.groups, ...next.groups].flatMap(group => group.sessions.map(s => s.sessionId))
-      assert.equal(ids.length, 107)
-      assert.equal(new Set(ids).size, 107)
-    }
+  const home = list({ filter: '' })
+  assert.deepEqual(home.projects.map(p => [p.cwd, p.total, p.latestMtime]), [[alpha, 2, 20], [zeta, 105, 5]])
+  assert.deepEqual(home.sessions, [])
+  assert.equal(home.nextCursor, null)
+  const [a, z] = home.projects.map(p => p.projectKey)
+  const order = { project: 'count', session: 'messages' }
+  assert.equal(list({ order, filter: '' }).projects[0].cwd, zeta)
+  const first = (projectKey, session, filter = '') =>
+    list({ projectKey, filter, order: { project: 'name', session } }).sessions[0]
+  assert.equal(first(a, 'created').sessionId, '105')
+  assert.equal(first(a, 'oldest').sessionId, '106')
+  assert.equal(first(z, 'messages').sessionId, '104')
+  assert.equal(first(z, 'title').title, 'A Match')
+  assert.equal(first(z, 'title', 'Match Y'), undefined)
+  assert.deepEqual(list({ projectKey: paths.makeKey('project', 'gone'), filter: '' }).sessions, [])
+  assert.equal(list({ projectKey: a, filter: 'Match Y' }).projects[0].latestMtime, 20)
+  for (const session of Object.keys(sorting.sessionOrders)) {
+    const request = { filter: '', order: { project: 'name', session }, projectKey: z }
+    const page = list(request)
+    const cursor = page.nextCursor
+    assert(cursor)
+    assert.equal(page.sessions.length, 100)
+    assert.throws(() => list({ ...request, cursor, projectKey: a }), /cursor/)
+    assert.throws(() => list({ ...request, cursor, filter: 'changed' }), /cursor/)
+    assert.throws(() => list({ ...request, cursor, order: { project: 'name', session: session === 'updated' ? 'title' : 'updated' } }), /cursor/)
+    const next = list({ ...request, cursor })
+    assert.equal(next.nextCursor, null)
+    assert.equal(next.sessions.length, 5)
+    const rows = [...page.sessions, ...next.sessions]
+    assert.equal(new Set(rows.map(s => s.sessionId)).size, 105)
+    assert(rows.every(row => row.cwd === zeta))
   }
   db.close()
 })
