@@ -1,26 +1,15 @@
-name: Publish v0.3.0
+name: Complete v0.3.0 on macOS 15
 on:
   push:
     branches: ['release/build-v0.3.0']
-
 permissions:
   contents: read
-
+  actions: read
 jobs:
   build:
-    name: Build (${{ matrix.os }}, ${{ matrix.arch }})
-    runs-on: ${{ matrix.os }}
+    name: Build (macOS 15, arm64)
+    runs-on: macos-15
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            arch: arm64
-            dist: dist:mac
-          - os: windows-latest
-            arch: x64
-            dist: dist:win
     steps:
       - uses: actions/checkout@v5
         with:
@@ -29,7 +18,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-          architecture: ${{ matrix.arch }}
+          architecture: arm64
       - run: npm install --global pnpm@11.7.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
@@ -41,27 +30,60 @@ jobs:
         if: runner.os == 'macOS'
         run: chmod +x node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
       - name: Package ZIP
-        run: pnpm run ${{ matrix.dist }}
+        run: pnpm run dist:mac
       - uses: actions/upload-artifact@v4
         with:
-          name: package-${{ matrix.arch }}
+          name: package-arm64
           path: dist/*.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
 
-  publish:
+
+  check:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     permissions:
+      actions: write
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+    steps:
+      - id: check
+        name: Use this build only if the original Mac job is still queued or failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          root="repos/GrimoireKS/pi-workbench/actions"
+          run="$root/runs/52263817241"
+          test "$(gh api "$run" --jq '.head_sha')" = "4d228adce56605e4b80ea88e25e71d0c1af4895f"
+          state="$(gh api "$root/jobs/161623918448" --jq '.conclusion // .status')"
+          if [ "$state" = queued ]; then
+            gh api -X POST "$run/cancel"
+          elif [ "$state" != failure ] && [ "$state" != cancelled ]; then
+            exit 0
+          fi
+          echo 'proceed=yes' >> "$GITHUB_OUTPUT"
+  publish:
+    needs: [build, check]
+    if: needs.check.outputs.proceed == 'yes'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
       contents: write
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: package-*
+          name: package-arm64
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-x64
+          github-token: ${{ github.token }}
+          run-id: 52263817241
+          path: dist
       - name: Check archives and publish both builds
         env:
           GH_TOKEN: ${{ github.token }}
