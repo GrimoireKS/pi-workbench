@@ -1,3 +1,4 @@
+import { projectOrders, sessionOrders, type ProjectOrder, type SessionOrder } from '../../../shared/sorting'
 import { recall, remember } from '../layout'
 import { useEffect, useMemo, useState } from 'react'
 import { useWorkbench } from '../stores/workbench'
@@ -12,7 +13,8 @@ export function Sidebar() {
   const sessionOwners = useWorkbench((s) => s.sessionOwners)
   const loading = useWorkbench((s) => s.loadingSessions)
   const nextCursor = useWorkbench((s) => s.nextCursor)
-  const { setFilter, refreshSessions, loadMoreSessions, openSession, openNew, openNewFromDialog } = useWorkbench.getState()
+  const order = useWorkbench(s => s.order)
+  const { setOrder, setFilter, refreshSessions, loadMoreSessions, openSession, openNew, openNewFromDialog } = useWorkbench.getState()
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(recall<string[]>('collapsed', [])))
   useEffect(() => remember('collapsed', [...collapsed]), [collapsed])
   const [now, setNow] = useState(Date.now)
@@ -58,6 +60,20 @@ export function Sidebar() {
           </p>
         )}
         <h2 id="projects-heading" className="mt-4 px-1 text-[11px] font-semibold tracking-wide text-muted">项目与会话</h2>
+        <div className="mt-1.5 grid gap-1 px-1 text-[11px] text-muted">
+          <label className="flex items-center gap-2">项目
+            <select aria-label="项目排序" className="min-w-0 flex-1 rounded-md bg-raised px-1.5 py-1 text-ink"
+              value={order.project} onChange={e => setOrder({ ...order, project: e.target.value as ProjectOrder })}>
+              {Object.entries(projectOrders).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-2">会话
+            <select aria-label="会话排序" className="min-w-0 flex-1 rounded-md bg-raised px-1.5 py-1 text-ink"
+              value={order.session} onChange={e => setOrder({ ...order, session: e.target.value as SessionOrder })}>
+              {Object.entries(sessionOrders).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-0.5 pb-3">
         {!groups.length && <p className="px-2 py-3 text-xs text-muted">{loading ? '正在读取会话…' : filter.trim() ? '没有匹配的会话。' : '暂无历史会话。'}</p>}
@@ -77,7 +93,7 @@ export function Sidebar() {
                   <Icon name="chevron" className={`size-3 text-muted transition-transform motion-reduce:transition-none ${expanded ? 'rotate-90' : ''}`} />
                   <Icon name="folder" className="size-3.5 text-muted" />
                   <span className="truncate font-semibold">{shortPath(group.cwd)}</span>
-                  <span aria-label={`${group.sessions.length} 条已加载会话`} className="shrink-0 text-[10px] text-muted tabular-nums">{group.sessions.length}</span>
+                  <span aria-label={`${group.total} 条会话`} title={`已加载 ${group.sessions.length} / ${group.total}`} className="shrink-0 text-[10px] text-muted tabular-nums">{group.total}</span>
                   {!group.cwdExists && (
                     <span title="目录缺失，不可启动" className="status-badge [--badge-color:var(--wb-danger)]">目录缺失</span>
                   )}
@@ -93,6 +109,8 @@ export function Sidebar() {
                 {group.sessions.map((session) => {
                   const tab = byId.get(sessionOwners.get(session.sessionId) ?? '') ?? byKey.get(session.sessionKey)
                   const active = !!tab && tab.ptyId === activePtyId
+                  const created = order.session === 'created' || order.session === 'oldest'
+                  const time = created ? Date.parse(session.timestamp) : session.mtime
                   const title = session.title || session.summary || '无标题会话'
                   return (
                     <li key={session.sessionKey}>
@@ -105,7 +123,7 @@ export function Sidebar() {
                           <span className="truncate">{title}</span>
                         </span>
                         <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-tight whitespace-nowrap text-muted tabular-nums">
-                          <span title={dateTooltip(session.mtime)}>{relativeTime(session.mtime, now)}</span>
+                          <span title={dateTooltip(time)}>{relativeTime(time, now)}{created ? '创建' : '更新'}</span>
                           <span aria-hidden="true">·</span><span className="truncate">{session.messageCount} 条消息</span>
                         </span>
                       </button>

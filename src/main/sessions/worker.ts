@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path'
 import { parentPort, workerData } from 'node:worker_threads'
 import { watch } from 'chokidar'
 import type {
-  ProjectGroup, SessionListRequest, SessionListResult, SessionSearchHit, SessionSearchRequest, SessionSearchResult,
+  SessionSearchHit, SessionSearchRequest, SessionSearchResult,
 } from '../../shared/protocol'
 import { isMissing, registerReadRoot, resolveWorkingDirectory } from '../fs-boundary'
 import {
@@ -12,8 +12,8 @@ import {
 import { parseSession, type IndexedMessage } from './parser'
 import { isProjectDirectory, isSessionFilename, makeKey } from './paths'
 import { openIndex, toSessionMeta, type SessionRow } from './schema'
+import { createSessionList } from './list'
 
-const PAGE_SIZE = 100
 const port = parentPort
 if (!port) throw new Error('Session index requires a worker thread')
 const { sessionsRoot, databasePath } = workerData as { sessionsRoot: string; databasePath: string }
@@ -37,46 +37,9 @@ const insertMessage = db.prepare<[string, IndexedMessage['role'], number, number
 const setCwdExists = db.prepare<[number, string]>(
   'UPDATE sessions SET cwd_exists = ?1 WHERE cwd = ?2 AND cwd_exists != ?1',
 )
-const listPage = db.prepare(`
-  SELECT * FROM sessions
-  WHERE (@filter = '' OR instr(lower(title), lower(@filter)) > 0 OR instr(lower(path), lower(@filter)) > 0
-    OR instr(lower(cwd), lower(@filter)) > 0)
-    AND (@mtime IS NULL OR mtime < @mtime OR (mtime = @mtime AND path > @path))
-  ORDER BY mtime DESC, path ASC LIMIT ${PAGE_SIZE + 1}
-`)
+const list = createSessionList(db)
 
 function post(message: WorkerResponse): void { port!.postMessage(message) }
-
-function list({ filter, cursor }: SessionListRequest): SessionListResult {
-  filter = filter.trim()
-  let mtime: number | null = null
-  let path: string | null = null
-  if (cursor !== undefined) {
-    try {
-      const parsed: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
-      if (!Array.isArray(parsed) || parsed.length !== 3 || !Number.isFinite(parsed[0]) ||
-          typeof parsed[1] !== 'string' || parsed[1].length > 4096 || parsed[2] !== filter) throw new Error()
-      ;[mtime, path] = parsed
-    } catch { throw new Error('Invalid session list cursor') }
-  }
-  const rows = listPage.all({ filter, mtime, path }) as SessionRow[]
-  const more = rows.length > PAGE_SIZE
-  if (more) rows.pop()
-  const last = rows.at(-1)
-  const groups = new Map<string, ProjectGroup>()
-  for (const row of rows) {
-    let group = groups.get(row.cwd)
-    if (!group) {
-      group = { projectKey: makeKey('project', row.cwd), cwd: row.cwd, cwdExists: !!row.cwd_exists, sessions: [] }
-      groups.set(row.cwd, group)
-    }
-    group.sessions.push(toSessionMeta(row))
-  }
-  return {
-    groups: [...groups.values()],
-    nextCursor: more && last ? Buffer.from(JSON.stringify([last.mtime, last.path, filter])).toString('base64url') : null,
-  }
-}
 
 function resolveSession(key: string): ResolvedSession | null {
   const row = byKey.get(key)

@@ -112,6 +112,9 @@ export async function resolvePtyLaunch(
   const windows = process.platform === 'win32'
   const { terminal, proxy } = settings
   const env = proxyEnvironment(baseEnv, proxy, windows)
+  // Give ConPTY a visible Pi caret to track for IME placement. Explicit
+  // Pi settings and user-provided environment values take precedence.
+  if (windows && envValue(env, 'PI_HARDWARE_CURSOR') === undefined) env.PI_HARDWARE_CURSOR = '1'
   const npmCli = windows && /\.js$/i.test(piPath)
   // Resolve Node independently of the shell. Do not search the project's cwd.
   const node = npmCli ? await findExecutable([

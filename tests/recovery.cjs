@@ -30,6 +30,8 @@ Object.assign(process.env, {
 })
 const fixture = join(__dirname, 'terminal-fixture.cjs')
 const realPi = process.env.PI_TEST_CLI
+const interaction = !realPi && process.env.TEST_INPUT === '1' ? require('./interaction.cjs') : null
+interaction?.seedSessions(tmp)
 if (realPi && process.platform === 'win32') throw Error('PI_TEST_CLI requires a POSIX test host')
 if (process.platform === 'win32') {
   const dest = join(bin, 'node_modules/@earendil-works/pi-coding-agent/dist')
@@ -121,6 +123,7 @@ async function main() {
     console.log('PASS offline Pi, bridge session, PID, partially typed input')
     return shutdown([pid])
   }
+  await interaction?.checkSidebar(run, poll)
   for (let n = 0; n < 6; n++) {
     await run('window.workbench.explorer.openNewSessionAtPath({path:' + JSON.stringify(dir) + '})')
   }
@@ -152,6 +155,10 @@ async function main() {
   const before = Number(read(active + '.heartbeat'))
   await crash()
   await poll(() => hosts(6), 'first reconnect')
+  if (interaction) {
+    assert.equal(await run('document.querySelector("select[aria-label=项目排序]").value'), 'name')
+    assert.equal(await run('document.querySelector("select[aria-label=会话排序]").value'), 'title')
+  }
   assert.equal(await selected(), 'tab-' + active)
   assert.equal(await run('document.querySelector("input[aria-label=按标题或路径搜索会话]").value'), 'keep-this')
   assert((await output(active)).includes('PID-' + original.get(active)))
@@ -198,6 +205,9 @@ async function main() {
   await run(`document.querySelector('#terminal-${active} textarea').dispatchEvent(new ClipboardEvent('paste', {
     clipboardData: (()=>{ const dt=new DataTransfer();dt.setData('text/plain','paste');return dt })(),bubbles:true,cancelable:true}))`)
   await poll(() => read(active + '.input') === 'kpaste', 'paste')
+  await interaction?.checkInput({
+    wc: win.webContents, run, poll, id: active, readInput: () => read(active + '.input'),
+  })
   const width = read(active + '.width')
   win.setSize(980, 650)
   await poll(() => read(active + '.width') !== width, 'resize')

@@ -235,3 +235,62 @@ test('slow renderer cannot stall PTY parsing and receives a bounded replacement 
   assert.equal(buffer.length, 2024)
   assert.equal(buffer.getLine(buffer.baseY + buffer.cursorY).translateToString(true), 'tail')
 })
+
+test('sidebar ranks whole projects and their sessions before paging and filtering', () => {
+  const { DatabaseSync } = require('node:sqlite')
+  const db = new DatabaseSync(':memory:')
+  const sorting = load('../shared/sorting')
+  const { createSessionList } = load('sessions/list', {
+    '../../shared/sorting': sorting, './paths': paths, './schema': load('sessions/schema'),
+  })
+  db.exec(`CREATE TABLE sessions (
+    path TEXT PRIMARY KEY, cwd TEXT, title TEXT, mtime REAL, timestamp TEXT, message_count INTEGER, session_id TEXT
+  )`)
+  const insert = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)')
+  const alpha = 'C:\\repo\\Alpha'
+  const zeta = '/repo/zeta'
+  assert.equal(sorting.shortPath(alpha), 'Alpha')
+  assert(!sorting.isListOrder({ project: 'constructor', session: 'title' }))
+  for (let i = 0; i < 105; i++) {
+    insert.run('s' + i, zeta, i === 104 ? 'A Match' : 'B', 5, '2026-02-03', i, String(i))
+  }
+  insert.run('s105', alpha, 'Match Y', 10, '2026-03-01', 1, '105')
+  insert.run('s106', alpha, 'Match Z', 20, '2026-01-01', 8, '106')
+  const list = createSessionList(db)
+  const first = (project, session, filter = '') => list({ filter, order: { project, session } }).groups[0]
+  assert.equal(list({ filter: '' }).groups[0].sessions[0].sessionId, '106')
+  assert.equal(first('name', 'created').sessions[0].sessionId, '105')
+  assert.equal(first('updated', 'oldest').sessions[0].sessionId, '106')
+  assert.equal(first('count', 'messages').sessions[0].sessionId, '104')
+  assert.equal(first('count', 'title').sessions[0].title, 'A Match')
+  assert.equal(first('count', 'title', 'match').cwd, alpha)
+  for (const project of Object.keys(sorting.projectOrders)) {
+    for (const session of Object.keys(sorting.sessionOrders)) {
+      const request = { filter: '', order: { project, session } }
+      const page = list(request)
+      assert.equal(page.groups[0].total, project === 'count' ? 105 : 2)
+      const cursor = page.nextCursor
+      assert(cursor)
+      assert.throws(() => list({ ...request, cursor, filter: 'changed' }), /cursor/)
+      assert.throws(() => list({ ...request, cursor, order: { project, session: session === 'updated' ? 'title' : 'updated' } }), /cursor/)
+      const next = list({ ...request, cursor })
+      assert.equal(next.nextCursor, null)
+      const ids = [...page.groups, ...next.groups].flatMap(group => group.sessions.map(s => s.sessionId))
+      assert.equal(ids.length, 107)
+      assert.equal(new Set(ids).size, 107)
+    }
+  }
+  db.close()
+})
+
+test('Windows Pi cursor default respects user overrides and leaves the parent environment unchanged', async () => {
+  const { resolvePtyLaunch } = load('pty/launch', { '../settings/store': load('settings/store') }, { platform: 'win32' })
+  const settings = { terminal: { mode: 'direct' }, proxy: { mode: 'inherit' } }
+  const parent = Object.freeze({})
+  const direct = await resolvePtyLaunch('pi.exe', [], parent, settings)
+  assert.equal(direct.env.PI_HARDWARE_CURSOR, '1')
+  assert.equal(parent.PI_HARDWARE_CURSOR, undefined)
+  const shell = { ...settings, terminal: { mode: 'shell', shell: 'powershell' } }
+  const explicit = await resolvePtyLaunch('pi.exe', [], { PI_HARDWARE_CURSOR: '0' }, shell)
+  assert.equal(explicit.env.PI_HARDWARE_CURSOR, '0')
+})

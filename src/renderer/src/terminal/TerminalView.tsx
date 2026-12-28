@@ -4,8 +4,10 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { memo, useEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useWorkbench, type WorkbenchTheme } from '../stores/workbench'
+import { bindComposition } from './ime'
+import { bindCopy } from './copy'
 import { attachPtyOutput } from './output'
 
 interface Props { ptyId: string; isActive: boolean; focusRequest: number }
@@ -44,10 +46,28 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
   const hostRef = useRef<HTMLDivElement>(null)
   const view = useRef<{ term: Terminal; fit: FitAddon } | null>(null)
 
+  const [selected, setSelected] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const resetCopy = useRef<number | undefined>(undefined)
+  const copy = useCallback(async () => {
+    const term = view.current?.term
+    const text = term?.getSelection()
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+      if (view.current?.term !== term) return
+      setCopied(true)
+      clearTimeout(resetCopy.current)
+      resetCopy.current = window.setTimeout(() => setCopied(false), 1000)
+    } catch {
+      useWorkbench.getState().setErrorBanner('无法写入剪贴板，请重试。')
+    }
+  }, [])
+
   useEffect(() => {
     const host = hostRef.current!
     const term = new Terminal({
-      cols: 80, rows: 24, scrollback: 2000, cursorBlink: true,
+      cols: 80, rows: 24, scrollback: 2000, cursorBlink: true, macOptionClickForcesSelection: true,
       fontFamily: '"SF Mono", "JetBrains Mono", "Fira Code", Menlo, Monaco, monospace',
       fontSize: 13, lineHeight: 1.35, theme: palettes[useWorkbench.getState().theme],
       linkHandler: { activate: openLink },
@@ -56,6 +76,12 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
     term.loadAddon(fit)
     term.loadAddon(new WebLinksAddon(openLink))
     term.open(host)
+    const unbindComposition = bindComposition(term)
+    const unbindCopy = bindCopy(term, host, copy)
+    const selection = term.onSelectionChange(() => {
+      setSelected(term.hasSelection())
+      setCopied(false)
+    })
     delete host.dataset.restored
     view.current = { term, fit }
 
@@ -99,12 +125,16 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
     return () => {
       disposed = true
       detach()
+      clearTimeout(resetCopy.current)
+      selection.dispose()
+      unbindCopy()
+      unbindComposition()
       input.dispose()
       finishWrite?.()
       view.current = null
       term.dispose()
     }
-  }, [ptyId])
+  }, [ptyId, copy])
 
   useEffect(() => {
     if (view.current) view.current.term.options.theme = palettes[theme]
@@ -176,6 +206,13 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
     <div id={`terminal-${ptyId}`} role="tabpanel" aria-labelledby={`tab-${ptyId}`} aria-hidden={!isActive}
       inert={!isActive} className={`terminal-shell absolute inset-0 ${isActive ? '' : 'invisible'}`}>
       <div ref={hostRef} className="terminal-host" />
+      {selected && isActive && (
+        <button type="button" aria-label="复制终端选区" title="复制选中内容（Ctrl+C / Ctrl+Shift+C / ⌘C）"
+          className="absolute top-2 right-5 z-20 rounded-md border border-line bg-card px-2 py-1 text-xs text-ink shadow-sm hover:bg-raised"
+          onMouseDown={event => event.preventDefault()} onClick={() => void copy()}>
+          {copied ? '已复制' : '复制'}
+        </button>
+      )}
     </div>
   )
 })

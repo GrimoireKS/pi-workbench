@@ -3,9 +3,7 @@ import type { TurnStatus } from '../../../shared/protocol'
 const relative = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' })
 const absolute = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
-export function shortPath(path: string): string {
-  return path.replace(/\/+$/, '').split('/').at(-1) || path
-}
+export { shortPath } from '../../../shared/sorting'
 
 export function relativeTime(at: number, now: number): string {
   if (!Number.isFinite(at)) return '—'

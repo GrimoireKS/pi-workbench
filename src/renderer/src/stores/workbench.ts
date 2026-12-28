@@ -1,3 +1,4 @@
+import { isListOrder, type ListOrder } from '../../../shared/sorting'
 import { remember, recall } from '../layout'
 import { create } from 'zustand'
 import type { ProjectGroup, PtyTabState, SessionMeta, SubagentRunDto, SystemShortcuts, WorkbenchApi, WorkbenchStatus } from '../../../shared/protocol'
@@ -12,6 +13,15 @@ export type RightTab = 'files' | 'subagents'
 
 const themeKey = 'pi-workbench.theme.v2'
 
+const orderKey = 'pi-workbench.session-order'
+function getStoredOrder(): ListOrder {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(orderKey) ?? 'null')
+    if (isListOrder(stored)) return stored
+  } catch { /* Use defaults if preferences are unavailable. */ }
+  return { project: 'updated', session: 'updated' }
+}
+
 function getStoredTheme(): WorkbenchTheme {
   try { return localStorage.getItem(themeKey) === 'dark' ? 'dark' : 'watercolor-light' }
   catch { return 'watercolor-light' }
@@ -21,6 +31,8 @@ interface State {
   theme: WorkbenchTheme
   status: WorkbenchStatus | null
   filter: string
+  order: ListOrder
+  setOrder(order: ListOrder): void
   searchOpen: boolean
   settingsOpen: boolean
   groups: ProjectGroup[]
@@ -115,7 +127,7 @@ export const useWorkbench = create<State>((set, get) => {
     current.timer = undefined
     current.dirty = false
     const query = ++current.query
-    const { filter, nextCursor, groups } = get()
+    const { filter, order, nextCursor, groups } = get()
     let cursor = more ? nextCursor : null
     let results = more ? groups : []
     const valid = () => connection === current && current.query === query
@@ -124,7 +136,7 @@ export const useWorkbench = create<State>((set, get) => {
     set({ loadingSessions: true })
     try {
       do {
-        const page = await current.api.sessions.list({ filter, ...(cursor ? { cursor } : {}) })
+        const page = await current.api.sessions.list({ filter, order, ...(cursor ? { cursor } : {}) })
         if (!valid()) return
         results = mergeGroups(results, page.groups)
         cursor = page.nextCursor
@@ -207,6 +219,7 @@ export const useWorkbench = create<State>((set, get) => {
     theme: getStoredTheme(),
     status: null,
     filter: '',
+    order: getStoredOrder(),
     searchOpen: false,
     settingsOpen: false,
     groups: [],
@@ -242,7 +255,7 @@ export const useWorkbench = create<State>((set, get) => {
       const fail = (message: string) => { if (valid()) set({ errorBanner: message }) }
       let receivedRuns = false
       const selected = recall<string | null>('selected', null)
-      const order = recall<string[]>('order', [])
+      const tabOrder = recall<string[]>('order', [])
       const unsubscribe = [
         connectPtyOutput(api.pty),
         api.sessions.onChange(() => {
@@ -273,7 +286,7 @@ export const useWorkbench = create<State>((set, get) => {
         const existing = new Map(get().tabs.map((tab) => [tab.ptyId, tab]))
         const live = new Map(tabs.filter(tab => !current.exited.has(tab.ptyId)).map(tab => [tab.ptyId, tab]))
         for (const [id, tab] of existing) live.set(id, tab)
-        const ids = [...new Set([...order.filter(id => live.has(id)), ...live.keys()])]
+        const ids = [...new Set([...tabOrder.filter(id => live.has(id)), ...live.keys()])]
         const next = ids.map(id => live.get(id)!)
         const active = !current.selection && selected && live.has(selected) ? selected : get().activePtyId
         set({ tabs: next, sessionOwners: getOwners(next, get().sessionOwners),
@@ -294,6 +307,14 @@ export const useWorkbench = create<State>((set, get) => {
     refreshSessions() { if (connection) void querySessions(connection) },
     loadMoreSessions() {
       if (connection && !get().loadingSessions && get().nextCursor) void querySessions(connection, true)
+    },
+    setOrder(order) {
+      try { localStorage.setItem(orderKey, JSON.stringify(order)) } catch { /* Keep it for this window. */ }
+      set({ order, groups: [], nextCursor: null })
+      if (connection) {
+        connection.loadedPages = 0
+        void querySessions(connection)
+      }
     },
     setFilter(filter) {
       if (filter === get().filter) return

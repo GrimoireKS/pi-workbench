@@ -214,11 +214,39 @@
   .terminal-empty {
     background: radial-gradient(ellipse at center, color-mix(in srgb, var(--wb-accent) 6%, transparent), transparent 64%);
   }
-  .terminal-shell { @apply overflow-hidden bg-stage px-3 py-2; }
+  .terminal-shell { @apply bg-stage px-3 py-2; }
   .terminal-host, .terminal-host > .xterm { @apply h-full w-full; }
   .terminal-host .xterm,
   .terminal-host .xterm-viewport,
   .terminal-host .xterm-screen {
     background-color: var(--wb-stage) !important;
   }
+}
+
+/* The native caret can scroll even overflow:hidden containers. xterm owns its
+   own scrollback, so the shell and the input overlay must never scroll. */
+.terminal-shell { overflow: clip; }
+.terminal-host .xterm .xterm-helpers {
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  overflow: clip;
+}
+.terminal-host .ime-active :is(.xterm-helper-textarea, .composition-view) {
+  top: var(--ime-y) !important;
+  height: var(--ime-line) !important;
+  line-height: var(--ime-line) !important;
+}
+.terminal-host .ime-active .xterm-helper-textarea {
+  left: var(--ime-x) !important;
+  width: 1px !important;
+}
+.terminal-host .ime-active .composition-view.active {
+  left: var(--ime-left) !important;
+  width: max-content;
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--wb-card);
+  color: var(--wb-ink);
+  box-shadow: inset 0 -2px var(--wb-accent);
 }

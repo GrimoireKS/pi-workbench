@@ -1,3 +1,4 @@
+import { isListOrder } from '../shared/sorting'
 import type { Recovery } from './recovery'
 import { confirmClose } from './close-confirmation'
 import { diagnosticsFile, flushDiagnostics, record } from './diagnostics'
@@ -132,12 +133,13 @@ export function registerIpc({ window, rendererUrl, status, settings, sessions, p
     return settings.save(args[0])
   })
   invoke(IPC.sessionList, (args) => {
-    const { filter, cursor } = fields(args, ['filter'], ['cursor'])
+    const { filter, cursor, order } = fields(args, ['filter'], ['cursor', 'order'])
+    if (order !== undefined && !isListOrder(order)) invalid()
     const query = text(filter, 512, 0)
     if (query.includes('\0')) invalid()
-    const page = cursor === undefined ? undefined : text(cursor, 48 * 1024)
+    const page = cursor === undefined ? undefined : text(cursor, 80 * 1024)
     if (page !== undefined && /[^a-zA-Z0-9_-]/.test(page)) invalid()
-    return sessions.list({ filter: query, cursor: page })
+    return sessions.list({ filter: query, cursor: page, order })
   })
   invoke(IPC.sessionSearch, (args) => {
     if (args.length !== 1) invalid()

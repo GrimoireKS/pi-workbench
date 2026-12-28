@@ -39,6 +39,7 @@ function attachWindow(current: WorkbenchRuntime, rendererUrl: string): void {
   let intentional = false
   const window = new BrowserWindow({
     title: 'Pi Workbench',
+    icon: join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'), 'icon.png'),
     ...(process.platform === 'darwin' && {
       titleBarStyle: 'hiddenInset',
       trafficLightPosition: { x: 14, y: 13 },

@@ -1,3 +1,5 @@
+import type { ListOrder } from './sorting'
+
 export type TurnStatus = 'idle' | 'running' | 'failed'
 
 export interface PiBridgeSnapshotV1 {
@@ -30,6 +32,7 @@ export interface ProjectGroup {
   projectKey: string
   cwd: string
   cwdExists: boolean
+  total: number
   sessions: SessionMeta[]
 }
 
@@ -86,7 +89,7 @@ export type WorkbenchSettingsResponse = { settings: WorkbenchSettings; platform:
 
 type Subscribe<T> = (listener: (event: T) => void) => () => void
 
-export interface SessionListRequest { filter: string; cursor?: string }
+export interface SessionListRequest { filter: string; cursor?: string; order?: ListOrder }
 export interface SessionListResult { groups: ProjectGroup[]; nextCursor: string | null }
 export type SearchScope = 'all' | 'title' | 'body'
 export type SearchTimeRange = 'all' | 'today' | '7d' | '30d'
