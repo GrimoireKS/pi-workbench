@@ -29,6 +29,24 @@ function taskkill(pid: number, force: boolean): Promise<void> {
   })
 }
 
+// node-pty 1.1.0 leaves the ConPTY pipe worker listening after external
+// termination. Its public kill() would also enumerate processes using a stale
+// PID. Release only our own handles, and only after the process has exited.
+function releaseWindowsPipes(terminal: IPty): void {
+  const agent = (terminal as IPty & {
+    _agent?: {
+      _conoutSocketWorker?: { dispose?: () => void }
+      inSocket?: { destroy?: () => void }
+    }
+  })._agent
+  try {
+    agent?._conoutSocketWorker?.dispose?.()
+    agent?.inSocket?.destroy?.()
+  } catch {
+    record('pipe-disposal-failed', { pid: terminal.pid })
+  }
+}
+
 export async function stopGroup(terminal: IPty, hasExited: () => boolean): Promise<void> {
   const pid = terminal.pid
   if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) throw new Error('Invalid terminal PID')
@@ -36,15 +54,14 @@ export async function stopGroup(terminal: IPty, hasExited: () => boolean): Promi
     // A successful command only proves the request was accepted. Wait for PTY exit
     // or an absent PID, and never signal the PID again after observing exit.
     const gone = () => hasExited() || !signal(pid, 0)
-    if (gone()) return
+    if (gone()) return releaseWindowsPipes(terminal)
     try { await taskkill(pid, false) } catch { /* Console applications may require /F. */ }
-    if (await waitFor(gone, 800)) return
+    if (await waitFor(gone, 800)) return releaseWindowsPipes(terminal)
     record('force-stop', { pid })
     try { await taskkill(pid, true) } catch { /* Check for an exit race before falling back. */ }
-    if (await waitFor(gone, 500)) return
-    if (gone()) return
+    if (await waitFor(gone, 500)) return releaseWindowsPipes(terminal)
     terminal.kill()
-    if (await waitFor(gone, 1500)) return
+    if (await waitFor(gone, 1500)) return releaseWindowsPipes(terminal)
   } else {
     // node-pty creates a separate process group. A shell exiting alone is insufficient.
     if (!signal(-pid, 'SIGTERM')) return

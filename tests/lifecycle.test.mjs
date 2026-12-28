@@ -105,12 +105,15 @@ test('Windows tries non-forced termination first, then verifies actual exit', as
     'node:timers/promises': { setTimeout: async ms => { time += ms } },
     'node:child_process': { execFile(_, args, opts, done) { calls.push(args); done(null) } },
   }, { platform: 'win32', env: {}, pid: 55, kill() { return true } }, { now: () => time })
-  const terminal = { pid: 3456, kill() {} }
+  let disposed = 0
+  const terminal = { pid: 3456, kill() {}, _agent: { _conoutSocketWorker: { dispose() { disposed++ } } } }
   await assert.rejects(stopGroup(terminal, () => false), /confirm/)
   assert.deepEqual(calls.map(a => a.includes('/F')), [false, true])
+  assert.equal(disposed, 0)
   calls.length = 0
   await stopGroup(terminal, () => calls.length === 1)
   assert.equal(calls.length, 1)
+  assert.equal(disposed, 1)
 })
 
 test('second instance quits before opening a window or session index', () => {
