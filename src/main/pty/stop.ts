@@ -52,36 +52,55 @@ function taskkill(pid: number, force: boolean): Promise<void> {
 // node-pty 1.1.0 leaves the ConPTY pipe worker listening after external
 // termination. Its public kill() would also enumerate processes using a stale
 // PID. Release only our own handles, and only after the process has exited.
-function releaseWindowsPipes(terminal: IPty): void {
+async function releaseWindowsPipes(terminal: IPty): Promise<void> {
   const agent = (terminal as IPty & {
     _agent?: {
-      _conoutSocketWorker?: { dispose?: () => void }
+      _conoutSocketWorker?: { dispose?: () => void; _worker?: { threadId: number } }
       inSocket?: { destroy?: () => void }
     }
   })._agent
   try {
-    agent?._conoutSocketWorker?.dispose?.()
+    const pipe = agent?._conoutSocketWorker
+    const worker = pipe?._worker
+    pipe?.dispose?.()
     agent?.inSocket?.destroy?.()
+    // dispose() schedules a deferred drain. Keep Electron alive through worker exit.
+    if (worker && !await waitFor(() => worker.threadId === -1, 3000)) {
+      record('pipe-disposal-failed', { pid: terminal.pid })
+    }
   } catch {
     record('pipe-disposal-failed', { pid: terminal.pid })
   }
+}
+
+// node-pty 1.1's ConPTY exit callbacks share a native handle list. Serialize
+// requested process-tree shutdowns, but let independent pipes drain in parallel.
+let windowsStops = Promise.resolve()
+
+async function stopWindowsTree(terminal: IPty, hasExited: () => boolean): Promise<void> {
+  const pid = terminal.pid
+  // A successful command only proves the request was accepted. Wait for PTY exit
+  // or an absent PID, and never signal the PID again after observing exit.
+  const gone = () => hasExited() || !signal(pid, 0)
+  if (gone()) return
+  try { await taskkill(pid, false) } catch { /* Console applications may require /F. */ }
+  if (await waitFor(gone, 800)) return
+  record('force-stop', { pid })
+  try { await taskkill(pid, true) } catch { /* Check for an exit race before falling back. */ }
+  if (await waitFor(gone, 500)) return
+  terminal.kill()
+  if (await waitFor(gone, 1500)) return
+  throw new Error('Could not confirm terminal shutdown')
 }
 
 export async function stopGroup(terminal: IPty, hasExited: () => boolean): Promise<void> {
   const pid = terminal.pid
   if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) throw new Error('Invalid terminal PID')
   if (process.platform === 'win32') {
-    // A successful command only proves the request was accepted. Wait for PTY exit
-    // or an absent PID, and never signal the PID again after observing exit.
-    const gone = () => hasExited() || !signal(pid, 0)
-    if (gone()) return releaseWindowsPipes(terminal)
-    try { await taskkill(pid, false) } catch { /* Console applications may require /F. */ }
-    if (await waitFor(gone, 800)) return releaseWindowsPipes(terminal)
-    record('force-stop', { pid })
-    try { await taskkill(pid, true) } catch { /* Check for an exit race before falling back. */ }
-    if (await waitFor(gone, 500)) return releaseWindowsPipes(terminal)
-    terminal.kill()
-    if (await waitFor(gone, 1500)) return releaseWindowsPipes(terminal)
+    const stopped = windowsStops.then(() => stopWindowsTree(terminal, hasExited))
+    windowsStops = stopped.catch(() => {})
+    await stopped
+    return releaseWindowsPipes(terminal)
   } else {
     // node-pty creates a separate process group. A shell exiting alone is insufficient.
     if (!await signalGroup(pid, 'SIGTERM')) return

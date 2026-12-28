@@ -424,3 +424,31 @@ test('session watcher recognizes Windows and POSIX project paths without accepti
     assert(!isIndexChange(root, path.join(root, '..', '--other--', 'session.jsonl')))
   }
 })
+
+test('Windows serializes tree shutdowns and waits for the ConPTY worker to drain', async () => {
+  const pending = []
+  const finished = new Set()
+  const { stopGroup } = load('pty/stop', {
+    '../diagnostics': diagnostics, './launch': launch,
+    'node:child_process': { execFile(_, args, opts, done) {
+      const pid = Number(args[1])
+      pending.push(() => { finished.add(pid); done(null) })
+    } },
+  }, { platform: 'win32', env: {}, pid: 55, kill() { return true } })
+  const worker = { threadId: 9 }
+  const first = { pid: 3456, _agent: { _conoutSocketWorker: { _worker: worker, dispose() {} } } }
+  let drained = false
+  const closing = stopGroup(first, () => finished.has(3456)).then(() => { drained = true })
+  const next = stopGroup({ pid: 3457 }, () => finished.has(3457))
+  await tick()
+  assert.equal(pending.length, 1)
+  pending.shift()()
+  await tick()
+  assert.equal(pending.length, 1)
+  pending.shift()()
+  await next
+  assert(!drained)
+  worker.threadId = -1
+  await closing
+  assert(drained)
+})
